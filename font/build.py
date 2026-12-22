@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.13"
-# dependencies = ["fonttools", "brotli"]
+# dependencies = ["fonttools", "brotli", "uharfbuzz"]  # uharfbuzz makes fonttools pack the tables fast
 # ///
 """Build GeistMarkdown.ttf / .woff2.
 
