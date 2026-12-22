@@ -88,6 +88,10 @@ pnpm font     # rebuild the fonts, needs uv: the full one in public/, and a smal
 pnpm test     # font against parser on 3,000 random documents, code colors, line wrapping
 ```
 
+## Film
+
+`film/` holds the 10 second film on [/demo](https://geist-markdown.vercel.app/demo), made in code. It is a separate project: `pnpm install` there, then `pnpm dev` to scrub or `pnpm render` for the MP4. After changing the font or the text, run `pnpm glyphs`.
+
 ## License
 
 Code is MIT. The font files in `public/`, `app/` and `font/sources/` are under the SIL Open Font License 1.1, see `font/OFL.txt`. Not affiliated with Vercel.
