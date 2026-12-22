@@ -1,0 +1,51 @@
+@font-face { font-family: "Geist Markdown"; src: url("/GeistMarkdown.woff2") format("woff2"); }
+
+/* The renderer. Everything below .markdown is page chrome. */
+.markdown-box { container-type: inline-size; }
+.markdown {
+  --size: 16px;
+  font: var(--size) "Geist Markdown";             /* line-height has to stay normal */
+  font-variation-settings: "MEAS" calc(100cqw / var(--size));
+  font-palette: light;
+  white-space: pre;
+  writing-mode: vertical-lr;                      /* the run's length becomes the height */
+  text-orientation: sideways;
+  text-rendering: geometricPrecision;
+  text-shadow: 0 0 40em transparent;              /* Blink: paint the whole width */
+  width: 100%;
+}
+
+:root { color-scheme: light dark; --line: light-dark(#e5e5e5, #2e2e2e); --dim: light-dark(#666, #a1a1a1); }
+@media (prefers-color-scheme: dark) { .markdown, textarea { font-palette: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: light-dark(#fff, #0a0a0a); color: light-dark(#171717, #ededed); font: 13px/1.5 var(--font-geist-sans), sans-serif; }
+.panes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border-block: 1px solid var(--line); }
+section { padding: 20px 24px 48px; min-width: 0; }
+section + section { border-left: 1px solid var(--line); }
+.panes header { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 20px; color: var(--dim); }
+label { display: flex; gap: 6px; align-items: center; }
+textarea { display: block; width: 100%; height: 70vh; padding: 0; border: 0; outline: 0; resize: none; background: none; color: inherit;
+  white-space: pre; font: 14px/1.7 ui-monospace, monospace; }
+textarea.live { font: 15px/1.75 "Geist Markdown"; }
+.markdown-box { position: relative; resize: horizontal; overflow: hidden; max-width: 100%; min-width: 220px; padding-bottom: 16px; }
+.markdown.off { font: 14px/1.7 ui-monospace, monospace; writing-mode: horizontal-tb; white-space: pre-wrap; overflow-wrap: anywhere; }
+button { font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; }
+#overlay { position: absolute; inset: 0; overflow: visible; pointer-events: none; fill: none; stroke: #0070f340; }
+#overlay path + path { stroke: #f50; stroke-width: 2; }
+body:not(.inspecting) :is(#panel, #overlay), .off + #overlay { display: none; }
+#panel { position: sticky; bottom: 0; height: 46vh; overflow: auto; border-top: 1px solid var(--line); background: inherit; padding: 12px 24px 24px 0; }
+#panel p { position: sticky; left: 0; margin: 0 0 12px; padding-left: 24px; display: flex; flex-wrap: wrap; gap: 4px 24px; }
+table { border-collapse: collapse; font: 11px/1.4 ui-monospace, monospace; white-space: nowrap; }
+td, th { padding: 3px 8px; border: 1px solid var(--line); text-align: left; font-weight: 400; vertical-align: top; }
+#panel th:first-child { padding-left: 24px; position: sticky; left: 0; background: light-dark(#fff, #0a0a0a); }
+#panel small { display: block; color: var(--dim); }
+#panel .on { background: #ff550022; }
+@media (max-width: 760px) { .panes { grid-template-columns: 1fr; } section + section { border: 0; border-top: 1px solid var(--line); } textarea { height: 50vh; } }
+
+.prose { max-width: 680px; margin: 0 auto; padding: 48px 24px; font-size: 16px; line-height: 1.6; }
+.prose h1 { margin: 0 0 12px; font-size: 40px; line-height: 1.1; letter-spacing: -.035em; }
+.prose h2 { margin: 40px 0 12px; font-size: 22px; letter-spacing: -.02em; }
+.prose a { color: light-dark(#0068d6, #52a8ff); margin-right: 16px; }
+.prose p a, .prose footer a { margin: 0; }
+.prose pre { padding: 16px; overflow-x: auto; background: light-dark(#f5f5f5, #1a1a1a); border-radius: 8px; font: 13px/1.6 ui-monospace, monospace; }
+.prose footer { margin-top: 48px; color: var(--dim); font-size: 14px; }
