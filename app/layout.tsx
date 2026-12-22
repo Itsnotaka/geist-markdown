@@ -5,8 +5,8 @@ import './globals.css'
 
 const sans = Geist({ subsets: ['latin'], variable: '--font-sans' })
 const mono = Geist_Mono({ subsets: ['latin'], variable: '--font-mono', preload: false })
-// block: the fallback would draw the raw markdown sideways
-const markdown = localFont({ src: '../public/GeistMarkdown.woff2', variable: '--font-markdown', display: 'block', adjustFontFallback: false })
+// document mode only, see font/build.py. block: the fallback would draw the raw markdown sideways
+const markdown = localFont({ src: './markdown.woff2', variable: '--font-markdown', display: 'block', adjustFontFallback: false })
 
 export const metadata = { title: 'Geist Markdown', description: 'A font that renders markdown. Parsing, line breaks and layout are OpenType rules.' }
 

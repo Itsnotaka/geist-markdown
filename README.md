@@ -84,10 +84,10 @@ The whole text is shaped again on every change, so this is also the cost of a ke
 ```sh
 pnpm install
 pnpm build    # the website, into out/
-pnpm font     # rebuild the font, needs uv
+pnpm font     # rebuild the fonts, needs uv: the full one in public/, and a smaller one without line mode for the website
 pnpm test     # font against parser on 3,000 random documents, code colors, line wrapping
 ```
 
 ## License
 
-Code is MIT. The font files in `public/` and `font/sources/` are under the SIL Open Font License 1.1, see `font/OFL.txt`. Not affiliated with Vercel.
+Code is MIT. The font files in `public/`, `app/` and `font/sources/` are under the SIL Open Font License 1.1, see `font/OFL.txt`. Not affiliated with Vercel.

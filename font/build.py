@@ -10,7 +10,7 @@ MEAS = em  document mode: the text is one run, the font wraps it to MEAS ems and
            `writing-mode: vertical-lr; text-orientation: sideways`, so the run's
            length is the height of the document and CSS sizes the box.
 """
-import json, os
+import io, json, os
 from math import cos, pi, sin
 from fontTools.fontBuilder import FontBuilder
 from fontTools.otlLib.builder import buildAnchor, buildCoverage, buildMark2Record, buildMarkArray, buildMarkGlyphSetsDef, buildStatTable
@@ -27,7 +27,6 @@ import parser as P
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
-OUT = os.path.join(ROOT, "public")
 EM = 500                    # 64 em panels have to fit in int16
 UNIT = 9.6                  # wrap resolution, units per em. Rounding Geist and Geist Mono to it nearly cancels out
 MIN_MEAS, MAX_MEAS = 12, 64
@@ -130,10 +129,10 @@ def load_sources():
     return out, sorted(chars)
 
 
-def outline(rec, scale):
+def outline(rec, scale, turn):
     s = scale * EM / 1000
     pen = TTGlyphPen(None)
-    rec.replay(TransformPen(RoundingPen(pen), (s, 0, 0, s, 0, 0)))
+    rec.replay(TransformPen(RoundingPen(pen), (0, s, -s, 0, 0, 0) if turn else (s, 0, 0, s, 0, 0)))
     return pen.glyph()
 
 
@@ -176,7 +175,9 @@ def ring(x0, y0, x1, y1, r, w):
     return [rbox(x0, y0, x1, y1, r), rbox(x0 + w, y0 + w, x1 - w, y1 - w, r - w)[::-1]]
 
 
-def build():
+def build(line, path):
+    """line: include line mode. Without it the font is smaller, which is what the website loads."""
+    modes = "ld" if line else "d"
     src, chars = load_sources()
     ascent, descent = src["metrics"]
     down = em(descent)      # with line-height: normal the baseline sits this far from the left edge
@@ -188,7 +189,7 @@ def build():
     name = {}               # (mode, face, codepoint) -> glyph
     cmap = {}
     for u in chars:
-        name["l", "R", u] = cmap[u] = F.add("c%04x" % u, outline(src["R"][u][0], 1), em(src["R"][u][1]), mark=False)
+        name["l", "R", u] = cmap[u] = F.add("c%04x" % u, outline(src["R"][u][0], 1, False), em(src["R"][u][1]), mark=False)
     cmap[0x0A] = cmap[0x240A] = cmap[0x2028] = F.add("newline", empty(), 0, mark=False)
     # WebKit measures between line break opportunities. These let a page remove them all:
     cmap[0x202F] = F.add("joiner", empty())     # no-break, drawn as nothing
@@ -213,13 +214,13 @@ def build():
         for u in chars:
             rec, w = src[s][u]
             w *= scale
-            for mode in "ld":
+            for mode in modes:
                 if (mode, face, u) in name or (mode == "l" and face[0] == "K"):
                     continue
                 turn = mode == "d"
                 n = f"{mode}.{face}.{u:04x}"
                 first, size, turned = stored.setdefault((s, u), (n, scale, turn))
-                glyph = outline(rec, scale) if n == first else reuse(F.glyphs, first, scale / size, turn - turned) if rec.value else empty()
+                glyph = outline(rec, scale, turn) if n == first else reuse(F.glyphs, first, scale / size, turn - turned) if rec.value else empty()
                 F.add(n, glyph, 0 if turn else em(w), mark=turn)
                 name[mode, face, u] = n
                 if turn:
@@ -236,7 +237,8 @@ def build():
                     layers.append((helper("strike%d" % em(w), [box(0, .24, w + .008, .3)], turn), paint))
                 if layers:
                     F.colr[n] = layers
-    for mode, turn in (("l", False), ("d", True)):
+    for mode in modes:
+        turn = mode == "d"
         for key, corners, x0, x1 in (("CL", "ab", .06, .288), ("CR", "cd", 0, .22)):
             n = F.add(f"{mode}.{key}", shapes([rbox(x0, -.28, x1, .95, .18, corners)], turn), 0 if turn else em(.28), mark=turn)
             F.colr[n] = [(n, COLOR_ID["chip"])]
@@ -388,11 +390,12 @@ def build():
         return C.lookup(6, [C.after(typed, rules)], flag=0, name="face." + mode)
 
     # ---- line mode
-    line_mode = head + [first_line] + shared + [face_lookup("l")]
-    line_mode.append(C.multiple({C.g(a): [lp[a[1]]] if a[1] in lp and a[1][:2] not in ("UL", "TU", "TD") else [] for a in lines}, name="line.prefix"))
-    rest = {C.g(a): [] for a in alphabet if a[0] != "ln"}
-    rest["gone"] = []
-    line_mode.append(C.multiple(rest, name="line.clean", flag=0))
+    if line:
+        line_mode = head + [first_line] + shared + [face_lookup("l")]
+        line_mode.append(C.multiple({C.g(a): [lp[a[1]]] if a[1] in lp and a[1][:2] not in ("UL", "TU", "TD") else [] for a in lines}, name="line.prefix"))
+        rest = {C.g(a): [] for a in alphabet if a[0] != "ln"}
+        rest["gone"] = []
+        line_mode.append(C.multiple(rest, name="line.clean", flag=0))
 
     # ---- document mode
     doc = [language] + head + [first_doc] + shared + [face_lookup("d")]
@@ -589,20 +592,21 @@ def build():
     fb.setupCPAL([[tuple(int(c[i][j:j + 2], 16) / 255 for j in (1, 3, 5)) + (1,) for c in COLORS.values()] for i in (0, 1)], paletteTypes=[1, 2])
 
     f = fb.font
-    f["GSUB"] = gsub(C, line_mode, doc, {seed_at: seeds, rows_at: rows})
+    f["GSUB"] = gsub(C, line_mode if line else doc, doc, {seed_at: seeds, rows_at: rows})
     f["GPOS"] = gpos(C, gid, line_glyph, up, width, pipes, down)
     f["GDEF"] = gdef(F, C, gid)
     buildStatTable(f, [dict(tag="MEAS", name="Measure", values=[dict(value=0, name="Regular", flags=2)])])
-    f.save(f"{OUT}/GeistMarkdown.ttf")
+    ttf = io.BytesIO()
+    f.save(ttf)
     # Skia and Firefox clip to the font bounding box, so it has to cover the longest rule.
-    f = TTFont(f"{OUT}/GeistMarkdown.ttf", recalcBBoxes=False)
+    f = TTFont(ttf, recalcBBoxes=False)
     f["head"].xMin, f["head"].yMin, f["head"].xMax, f["head"].yMax = em(-4), em(-2), em(40), em(8)
-    f.save(f"{OUT}/GeistMarkdown.ttf")
-    # The TTF keeps glyph names for the test and the inspector.
+    if line:                # the TTF keeps glyph names, for the test and the inspector
+        f.save(f"{path}.ttf")
+        json.dump(C.names, open(f"{ROOT}/app/passes.json", "w"))
     f["post"].formatType, f.flavor = 3, "woff2"
-    f.save(f"{OUT}/GeistMarkdown.woff2")
-    json.dump(C.names, open(f"{ROOT}/app/passes.json", "w"))
-    print(f"{len(order)} glyphs, {len(C.lookups)} lookups, {os.path.getsize(OUT + '/GeistMarkdown.woff2') / 1e3:.0f} KB")
+    f.save(f"{path}.woff2")
+    print(f"{os.path.basename(path)}: {len(order)} glyphs, {len(C.lookups)} lookups, {os.path.getsize(path + '.woff2') / 1e3:.0f} KB")
 
 
 def table(tag, feature, lookups, active):
@@ -686,4 +690,5 @@ def gdef(F, C, gid):
 
 
 if __name__ == "__main__":
-    build()
+    build(True, f"{ROOT}/public/GeistMarkdown")
+    build(False, f"{ROOT}/app/markdown")
