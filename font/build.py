@@ -130,12 +130,18 @@ def load_sources():
     return out, sorted(chars)
 
 
-def outline(rec, scale, turn):
-    """Page space (x right, y up) -> run space of sideways text (x down the page, y right)."""
+def outline(rec, scale):
     s = scale * EM / 1000
     pen = TTGlyphPen(None)
-    t = (0, s, -s, 0, 0, 0) if turn else (s, 0, 0, s, 0, 0)
-    rec.replay(TransformPen(RoundingPen(pen), t))
+    rec.replay(TransformPen(RoundingPen(pen), (s, 0, 0, s, 0, 0)))
+    return pen.glyph()
+
+
+def reuse(glyphs, name, k, turn):
+    """A reference to another glyph, scaled, and turned from upright to sideways (1) or back (-1).
+    Page space is x right, y up. Sideways text runs down the page, so its x is down and its y is right."""
+    pen = TTGlyphPen(glyphs, handleOverflowingTransforms=False)
+    pen.addComponent(name, (0, turn * k, -turn * k, 0, 0, 0) if turn else (k, 0, 0, k, 0, 0))
     return pen.glyph()
 
 
@@ -182,7 +188,7 @@ def build():
     name = {}               # (mode, face, codepoint) -> glyph
     cmap = {}
     for u in chars:
-        name["l", "R", u] = cmap[u] = F.add("c%04x" % u, outline(src["R"][u][0], 1, False), em(src["R"][u][1]), mark=False)
+        name["l", "R", u] = cmap[u] = F.add("c%04x" % u, outline(src["R"][u][0], 1), em(src["R"][u][1]), mark=False)
     cmap[0x0A] = cmap[0x240A] = cmap[0x2028] = F.add("newline", empty(), 0, mark=False)
     # WebKit measures between line break opportunities. These let a page remove them all:
     cmap[0x202F] = F.add("joiner", empty())     # no-break, drawn as nothing
@@ -201,6 +207,8 @@ def build():
             F.add(n, shapes(polys, turn), 0, mark=turn)
         return n
 
+    # each letter shape is stored once, at its largest size, and every other face refers to it
+    stored = {("R", u): (cmap[u], 1, False) for u in chars}
     for face, (s, scale, color, deco) in FACES.items():
         for u in chars:
             rec, w = src[s][u]
@@ -209,7 +217,10 @@ def build():
                 if (mode, face, u) in name or (mode == "l" and face[0] == "K"):
                     continue
                 turn = mode == "d"
-                n = F.add(f"{mode}.{face}.{u:04x}", outline(rec, scale, turn), 0 if turn else em(w), mark=turn)
+                n = f"{mode}.{face}.{u:04x}"
+                first, size, turned = stored.setdefault((s, u), (n, scale, turn))
+                glyph = outline(rec, scale) if n == first else reuse(F.glyphs, first, scale / size, turn - turned) if rec.value else empty()
+                F.add(n, glyph, 0 if turn else em(w), mark=turn)
                 name[mode, face, u] = n
                 if turn:
                     width[n] = em(w)
@@ -345,7 +356,7 @@ def build():
 
     # ---- symbol + character -> drawn glyph
     def face_lookup(mode):
-        tables = []
+        rules = []
         for f in dict.fromkeys(a[-1] for a in styled):
             if mode == "l" and f[0] == "K":
                 continue
@@ -357,24 +368,24 @@ def build():
                     m[cmap[u]] = name[mode, "R" if mode == "l" and f == "TH" else f, u]
             m["newline"] = name[mode, f, 0x20] if f in FACES else f"{mode}.{f}"
             act = C.single(m, flag=0)
-            tables.append(C.rule([C.gs(a for a in styled if a[-1] == f)], [typed], [], [(0, act)]))
+            rules.append((C.gs(a for a in styled if a[-1] == f), act))
         if mode == "d":
             act = C.single({t: "d.tab" for t in typed}, flag=0)
-            tables.append(C.rule([[C.g("tab")]], [typed], [], [(0, act)]))
+            rules.append(([C.g("tab")], act))
         act = C.single({t: "gone" for t in typed}, flag=0)
         hide = [C.g(a) for a in alphabet if a in ("h", "pipe") or a[0] == "ln" or a[0] == "mk" and mode == "d"]
         if mode == "l":
             for a in alphabet:
                 if a[0] == "mk":
                     act2 = C.single({t: lp.get(a[1], "gone") for t in typed}, flag=0)
-                    tables.append(C.rule([[C.g(a)]], [typed], [], [(0, act2)]))
+                    rules.append(([C.g(a)], act2))
             hide.remove(C.g("pipe"))
             bar = C.single({t: "l.pipe" for t in typed}, flag=0)
-            tables.append(C.rule([[C.g("pipe")]], [typed], [], [(0, bar)]))
+            rules.append(([C.g("pipe")], bar))
             space = C.single({t: name["l", "R", 0x20] for t in typed}, flag=0)
-            tables.append(C.rule([[C.g("tab")]], [typed], [], [(0, space)]))
-        tables.append(C.rule([hide], [typed], [], [(0, act)]))
-        return C.lookup(6, tables, flag=0, name="face." + mode)
+            rules.append(([C.g("tab")], space))
+        rules.append((hide, act))
+        return C.lookup(6, [C.after(typed, rules)], flag=0, name="face." + mode)
 
     # ---- line mode
     line_mode = head + [first_line] + shared + [face_lookup("l")]
@@ -468,31 +479,17 @@ def build():
         mp = {C.g(w): S[max(0, r - w[1])] for w in W}
         mp.update({s: S[max(0, r - 2)] for s in SP})
         act.append(C.single(mp))
-    tables = [C.rule([C.gs(lines)], [T], [], [(0, start)])]
-    st = ot.ChainContextSubst()
-    st.Format = 2
-    st.Coverage = C.cov(Wg)
-    st.BacktrackClassDef, st.InputClassDef, st.LookAheadClassDef = ot.ClassDef(), ot.ClassDef(), ot.ClassDef()
-    st.BacktrackClassDef.classDefs = {s: i + 1 for i, s in enumerate(S)}
-    st.InputClassDef.classDefs = {g: 1 for g in Wg}
-    st.LookAheadClassDef.classDefs = {}
-    rules = []
-    for r in range(room, -1, -1):
-        cr = ot.ChainSubClassRule()
-        cr.Backtrack, cr.Input, cr.LookAhead = [r + 1], [], []
-        rec = ot.SubstLookupRecord()
-        rec.SequenceIndex, rec.LookupListIndex = 0, act[r]
-        cr.SubstLookupRecord = [rec]
-        rules.append(cr)
-    cs = ot.ChainSubClassSet()
-    cs.ChainSubClassRule = rules
-    st.ChainSubClassSet = [None, cs]
-    tables.append(st)
-    for r in range(room + 1):
-        if r - 2 < WORD_CAP:
-            tables.append(C.rule([[S[r]]], [SP[max(0, r - 1):], T], [], [(0, brk), (1, start)]))
-        tables.append(C.rule([[S[r]]], [SP, T], [], [(0, act[r]), (1, used)]))
-    doc.append(C.lookup(6, tables, only=S + T + SP + Wg + C.gs(lines) + [C.g("NLW")], name="wrap"))
+    # Two steps, because a shaper tries rules in order: find the block of 25 that r is in, then r.
+    only, blocks = S + T + SP + Wg + C.gs(lines) + [C.g("NLW")], []
+    for lo in range(0, room + 1, 25):
+        near = range(lo, min(lo + 25, room + 1))
+        tables = [C.after(Wg, [([S[r]], act[r]) for r in near])]
+        for r in near:
+            if r - 2 < WORD_CAP:
+                tables.append(C.rule([[S[r]]], [SP[max(0, r - 1):], T], [], [(0, brk), (1, start)]))
+            tables.append(C.rule([[S[r]]], [SP, T], [], [(0, act[r]), (1, used)]))
+        blocks.append((S[lo:lo + 25], C.lookup(6, tables, only=only)))
+    doc.append(C.lookup(6, [C.rule([C.gs(lines)], [T], [], [(0, start)]), C.after(Wg + SP, blocks)], only=only, name="wrap"))
 
     # which block does a wrapped line belong to?
     tables = []
@@ -514,6 +511,10 @@ def build():
         line_glyph["wrap." + k] = extra
         LINE["wrap." + k], up["wrap." + k] = LINE[lk], up[lk]
     doc.append(C.lookup(6, tables, only=S + [C.g(("NLW", k)) for k in wraps], name="feed"))
+
+    # the words are placed, so later passes need not walk over their state
+    spent = S + T + SP + Wg + [C.g("SP"), C.g("NLW"), C.g("used")] + [C.g(("NLW", k)) for k in wraps]
+    doc.append(C.multiple({g: [] for g in spent}, name="placed"))
 
     # table columns: number the pipes, sum each cell, then take the maximum down and back up
     def number(q, x):

@@ -12,7 +12,6 @@
     "test": "uv run font/test_font.py"
   },
   "dependencies": {
-    "geist": "^1.10.0",
     "harfbuzzjs": "^1.6.4",
     "marked": "^18.4.4",
     "next": "^16.5.3",

@@ -1,9 +1,15 @@
-import { GeistSans } from 'geist/font/sans'
+import { Geist, Geist_Mono } from 'next/font/google'
+import localFont from 'next/font/local'
 import type { ReactNode } from 'react'
 import './globals.css'
 
-export const metadata = { title: 'Geist Markdown', description: 'An OpenType font that parses and lays out markdown.' }
+const sans = Geist({ subsets: ['latin'], variable: '--font-sans' })
+const mono = Geist_Mono({ subsets: ['latin'], variable: '--font-mono', preload: false })
+// block: the fallback would draw the raw markdown sideways
+const markdown = localFont({ src: '../public/GeistMarkdown.woff2', variable: '--font-markdown', display: 'block', adjustFontFallback: false })
+
+export const metadata = { title: 'Geist Markdown', description: 'A font that renders markdown. Parsing, line breaks and layout are OpenType rules.' }
 
 export default function Layout({ children }: { children: ReactNode }) {
-  return <html lang="en" className={GeistSans.variable}><body>{children}</body></html>
+  return <html lang="en" className={`${sans.variable} ${mono.variable} ${markdown.variable}`}><body>{children}</body></html>
 }

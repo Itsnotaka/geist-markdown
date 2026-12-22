@@ -76,6 +76,26 @@ class Compiler:
             st.SubstLookupRecord.append(r)
         return st
 
+    def after(self, inputs, rules, default=None):
+        """One type 6 format 2 subtable: run a lookup on an input glyph, chosen by the glyph before it.
+        rules is [(glyphs, lookup)] with disjoint sets. One class table replaces a subtable per set,
+        which the shaper would try one at a time."""
+        st = ot.ChainContextSubst()
+        st.Format, st.Coverage = 2, self.cov(inputs)
+        st.BacktrackClassDef, st.InputClassDef, st.LookAheadClassDef = ot.ClassDef(), ot.ClassDef(), ot.ClassDef()
+        st.BacktrackClassDef.classDefs = {g: i for i, (glyphs, _) in enumerate(rules, 1) for g in glyphs}
+        st.InputClassDef.classDefs = {g: 1 for g in inputs}
+        st.LookAheadClassDef.classDefs = {}
+        found = ot.ChainSubClassSet()
+        found.ChainSubClassRule = []
+        for back, lk in [([i], lk) for i, (_, lk) in enumerate(rules, 1)] + ([([], default)] if default is not None else []):
+            rule, record = ot.ChainSubClassRule(), ot.SubstLookupRecord()
+            record.SequenceIndex, record.LookupListIndex = 0, lk
+            rule.Backtrack, rule.Input, rule.LookAhead, rule.SubstLookupRecord = back, [], [], [record]
+            found.ChainSubClassRule.append(rule)
+        st.ChainSubClassSet = [None, found]
+        return st
+
     def rev_rule(self, look, mapping):
         st = ot.ReverseChainSingleSubst()
         st.Format = 1
@@ -102,9 +122,7 @@ class Compiler:
         reached = [q for q in trans if enc[q]]      # the start state has no glyphs if nothing returns to it
         if how == "forward":
             act = {q: self.single(m) for q, m in maps.items()}
-            tables = [self.rule([enc[q].values()], [symbols], [], [(0, act[q])]) for q in reached]
-            tables.append(self.rule([], [symbols], [], [(0, act[start])]))
-            main = self.lookup(6, tables, only=only, name=tag)
+            main = self.lookup(6, [self.after(symbols, [(enc[q].values(), act[q]) for q in reached], act[start])], only=only, name=tag)
         else:
             tables = [self.rev_rule(enc[q].values(), maps[q]) for q in reached] + [self.rev_rule(None, maps[start])]
             main = self.lookup(8, tables, only=only, name=tag)

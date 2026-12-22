@@ -75,7 +75,7 @@ Milliseconds from new text to finished layout, median of 10, in a 640 px column 
 | 10,000 | 80 | 3 | 82 | 4 | 287 | 6 |
 | 50,000 | 422 | 14 | 427 | 14 | 3,212 | 22 |
 
-These were measured before the per-language rules, which made layout about 15% slower in Chrome.
+These are from the first version. The font now takes about 2.4 times less CPU time to shape in HarfBuzz, so expect lower numbers in Chrome and Firefox.
 
 The whole text is shaped again on every change, so this is also the cost of a keystroke.
 

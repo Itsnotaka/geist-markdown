@@ -1,6 +1,6 @@
 // Shapes the page's own text node with HarfBuzz and shows what each lookup did to it.
 import * as hb from 'harfbuzzjs'
-import { flat } from './flat.js'
+import { flat, isWebKit } from './flat.js'
 import passes from './passes.json'
 
 const $ = id => document.getElementById(id)
@@ -54,7 +54,7 @@ function shape() {
   const missing = new Set(glyphs.filter(g => !g.codepoint).map(g => String.fromCodePoint(text.codePointAt(g.cluster))))
   panel.innerHTML = `<p>${[
     `DOM: ${out.childNodes.length} text node, ${out.children.length} elements`,
-    `Font: ${style.fontFamily}, ${[...document.fonts][0].status}`,
+    `Font: ${document.fonts.check(`16px ${style.fontFamily}`) ? 'loaded' : 'not loaded'}`,
     `MEAS: ${measure}`,
     `${text.length} characters, ${glyphs.length} glyphs, ${steps.length} passes`,
     `Height: browser ${out.offsetHeight} px, HarfBuzz ${Math.round(pen * scale)} px`,
@@ -87,7 +87,7 @@ function select(index) {
     return same ? '' : row('td', name, cells)
   })
   panel.querySelector('table').innerHTML = row('th', '', [...text.slice(start, end)].map(html)) + rows.join('')
-  panel.querySelector('.on').scrollIntoView({ block: 'nearest', inline: 'center' })
+  panel.scrollLeft = panel.querySelector('.on').offsetLeft - panel.clientWidth / 2
 }
 
 out.onclick = e => {
@@ -98,7 +98,7 @@ out.onclick = e => {
   select(letters.reduce((a, b) => distance(b) < distance(a) ? b : a).cluster)
 }
 $('source').onclick = $('source').onkeyup = () => {
-  const index = flat($('source').value.slice(0, $('source').selectionStart)).length
+  const index = flat($('source').value.slice(0, $('source').selectionStart), isWebKit()).length
   if (index < text.length) select(index)
 }
 new MutationObserver(shape).observe(out, { childList: true })

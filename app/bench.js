@@ -1,6 +1,6 @@
 // Time from new text to finished layout, for the font and for a parser that builds DOM.
 import { marked } from 'marked'
-import { flat } from './flat.js'
+import { flat, isWebKit } from './flat.js'
 
 export async function bench() {
   const source = document.getElementById('source').value + '\n\n'
@@ -12,7 +12,7 @@ export async function bench() {
   const el = box.firstChild
 
   const subjects = {
-    'Geist Markdown': md => { el.className = 'markdown'; el.textContent = flat(md) },
+    'Geist Markdown': md => { el.className = 'markdown'; el.textContent = flat(md, isWebKit()) },
     'marked + DOM': md => { el.className = ''; el.innerHTML = marked.parse(md) },
     'Plain text': md => { el.className = ''; el.style.whiteSpace = 'pre-wrap'; el.textContent = md },
   }
@@ -36,7 +36,7 @@ export async function bench() {
     }
     results.push({ characters: size, ...Object.fromEntries(Object.entries(times).map(([name, list]) => [name, +median(list).toFixed(1)])) })
     const cells = (tag, list) => `<tr>${list.map(c => `<${tag}>${c}</${tag}>`).join('')}</tr>`
-    document.getElementById('results').innerHTML = `<p>Milliseconds from new text to layout, median of 10</p><table>${cells('th', Object.keys(results[0]))}${results.map(r => cells('td', Object.values(r))).join('')}</table>`
+    document.getElementById('results').innerHTML = `<table>${cells('th', Object.keys(results[0]))}${results.map(r => cells('td', Object.values(r))).join('')}</table>`
   }
   box.remove()
 }
