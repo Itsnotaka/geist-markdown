@@ -90,7 +90,7 @@ pnpm test     # font against parser on 3,000 random documents, code colors, line
 
 ## Film
 
-`film/` holds the 10 second film on [/demo](https://geist-markdown.vercel.app/demo), made in code. It is a separate project: `pnpm install` there, then `pnpm dev` to scrub or `pnpm render` for the MP4. After changing the font or the text, run `pnpm glyphs`.
+`film/` holds a 10 second film about the font, made in code. The site does not host the video. It is a separate project: `pnpm install` there, then `pnpm dev` to scrub or `pnpm render --height 2160` for the MP4. After changing the font or the text, run `pnpm glyphs`.
 
 ## License
 

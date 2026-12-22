@@ -20,13 +20,15 @@ export const theme = {
 
 export const storyboard: Scene[] = [
   {
-    id: 'transform', type: 'transform', duration: 7.6,
+    id: 'transform', type: 'transform', duration: 7.8,
     x: 240, y: 104, rawSize: 44, size: 50, narrow: 17,
     css: 'font-family: "Geist Markdown";',
-    at: { type: [0.15, 2.0], css: [2.25, 2.95], morph: [3.15, 4.65], narrow: [5.35, 6.6], out: 7.25 },
+    // the camera of Isometric.aep
+    iso: { turn: [45, 35, 30], zoom: 0.86, gap: 380 },
+    at: { type: [0.1, 1.6], css: [1.7, 2.3], tilt: [2.45, 3.4], rise: [3.1, 5.0], narrow: [5.2, 6.2], flat: [6.35, 7.25], out: [7.5, 7.8] },
   },
   {
-    id: 'title', type: 'title', duration: 2.7, overlap: 0.3,
+    id: 'title', type: 'title', duration: 2.5, overlap: 0.3,
     x: 240, lines: ['A font that', 'renders markdown'], url: 'geist-markdown.vercel.app',
     at: { title: 0.25, url: 0.65 },
   },

@@ -53,7 +53,6 @@ export default function Page() {
       <a className="skip" href="#main">Skip to content</a>
       <nav className="wrap" aria-label="Main">
         <a className="name" href="#main">Geist Markdown</a>
-        <a href="/demo">Demo</a>
         <a href="#how">How it works</a>
         <a href="#use">Use it</a>
         <a href="#speed">Speed</a>

@@ -13,6 +13,7 @@ FILM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 REPO = os.path.join(FILM, "..")
 sys.path.insert(0, REPO + "/font")
 from build import FACES
+import parser as P
 
 TEXT = """# Raw markdown
 
@@ -58,5 +59,17 @@ for info, pos in zip(buf.glyph_infos, buf.glyph_positions):
         glyphs.append({"i": info.cluster - 1, "x": (pos.y_offset + down) / em, "y": (pen + pos.x_offset) / em,
                        "size": FACES[letter[1]][1] if letter else 0, "paths": paths})
     pen += pos.x_advance
-json.dump({"text": TEXT, "measure": MEASURE, "em": em, "height": pen / em, "glyphs": glyphs}, open(f"{FILM}/src/glyphs.json", "w"))
+# What the parser knows about each character: the block its line belongs to, and its typeface.
+chars = [P.classify(c) for c in "\n" + TEXT]
+for name, how, state, step in P.PASSES[:2]:
+    rows = [i for i, c in enumerate(chars) if how != "lines" or c[0] == "nl"]
+    for i in reversed(rows) if how == "reverse" else rows:
+        state, chars[i] = step(state, chars[i])
+blocks = []
+for c in chars:
+    if c[0] in ("ln", "soft"):
+        blocks.append(c[1] if c[0] == "ln" else blocks[-1])
+faces = [s[-1] if s[0] in ("v", "sp") else "" for s in P.run("\n" + TEXT)[1:]]
+
+json.dump({"blocks": blocks, "faces": faces, "text": TEXT, "measure": MEASURE, "em": em, "height": pen / em, "glyphs": glyphs}, open(f"{FILM}/src/glyphs.json", "w"))
 print(len(glyphs), "glyphs", f"{pen / em:.1f} em tall")
