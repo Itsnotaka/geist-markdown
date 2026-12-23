@@ -20,6 +20,9 @@ const css = `@font-face {
   text-orientation: sideways;
   text-rendering: geometricPrecision;
   text-shadow: 0 0 40em transparent;
+}
+@supports (-moz-appearance: none) {
+  .markdown { text-shadow: none; }
 }`
 const js = String.raw`el.textContent = '\u240a' + markdown
   .replaceAll('\n', '\u240a')
@@ -34,10 +37,11 @@ const passes = [
 
 const limits = [
   ['Links', 'Drawn, but not clickable.'],
-  ['Copying', 'Copied text contains the substituted newline and space characters.'],
+  ['Copying', 'Copied text contains the substituted characters. Emoji do not survive.'],
   ['Screen readers', 'They read the raw markdown.'],
   ['Coverage', 'Common markdown only. HTML, nested quotes and reference links are missing.'],
-  ['Scripts', 'Latin only. Emoji fall back to another font and break the layout around them.'],
+  ['Scripts', 'Latin only. Other scripts fall back to another font and break the layout around them.'],
+  ['Emoji', 'The font draws 69 of them, in one color. The rest share a placeholder.'],
 ]
 
 const Actions = () => (
@@ -78,7 +82,12 @@ export default function Page() {
             <div>
               <div className="bar">
                 <span id="stats">Rendered by the font</span>
+                <select id="theme" aria-label="Theme" defaultValue="geist">
+                  <option value="geist">Geist</option>
+                  <option value="github">GitHub</option>
+                </select>
                 <label><input type="checkbox" id="off" /> Font off</label>
+                <button id="stream">Stream</button>
                 <button id="inspect" aria-expanded="false">Inspect</button>
               </div>
               <div className="scroll" tabIndex={0} role="region" aria-label="Rendered markdown">
@@ -131,17 +140,19 @@ export default function Page() {
             <pre tabIndex={0}>{js}</pre>
             <p>
               Browsers shape each line separately, so newlines become a visible character that keeps the document in one run.
-              Safari needs more substitutions, listed in <a href={`${repo}/blob/main/app/flat.js`}>flat.js</a>.
+              Emoji, short texts and Safari need more substitutions. Copy <a href={`${repo}/blob/main/app/flat.js`}>flat.js</a> to
+              cover them. While text is still arriving, end it with ▍ and the font closes any open bold, code or link.
             </p>
           </div>
         </section>
 
         <section id="speed" className="split">
-          <h2>Slower than a JavaScript parser</h2>
+          <h2>Edits at any length</h2>
           <div>
             <p>
-              Every edit shapes the whole document again. That suits short documents. Compare the font with marked, a
-              JavaScript parser, in this browser: milliseconds from new text to finished layout, median of 10 runs.
+              A whole new document is slower than marked, a JavaScript parser. An edit is not: with{' '}
+              <a href={`${repo}/blob/main/app/render.js`}>render.js</a>, only the part of the document that changed is
+              shaped again. Compare both in this browser: milliseconds from new text to finished layout, median of 10 runs.
             </p>
             <button id="bench" className="pill">Run benchmark</button>
             <div id="results" role="status" />

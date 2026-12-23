@@ -6,18 +6,19 @@ without a font and the font can be checked against it.
 
 import re
 
-CLASSES = {" ": "sp", "\u00a0": "sp", "X": "x", "\n": "nl", "\u240a": "nl"}
+END = "\u258d"          # the streaming caret: put it after unfinished text, and it closes what is still open
+CLASSES = {END: "end", " ": "sp", "\u00a0": "sp", "X": "x", "\n": "nl", "\u240a": "nl"}
 DELIMITERS = "!\"#'()*+-./:>[\\]_`x|~"      # each is its own class
 
 # Fence names by rule set. The font marks the last backtick of the fence with the set: "`sql".
 LANGUAGES = {name: rules for rules, names in {
     "c": "js jsx ts tsx javascript typescript json jsonc java kotlin swift go c cpp cs csharp php dart scala",
     "rust": "rust rs", "hash": "python py bash sh shell zsh ruby rb yaml yml toml", "sql": "sql",
-    "css": "css scss less", "text": "text txt plaintext",
+    "css": "css scss less", "text": "text txt plaintext", "diff": "diff patch",
 }.items() for name in names.split()}
 COMMENTS = {"": ("/2", "#"), "c": ("/2", "/*"), "rust": ("/2", "/*"), "hash": ("#",), "sql": ("-2", "/*"), "css": ("/*",)}
 QUOTES = {"": "\"'`", "c": "\"'`", "rust": '"', "hash": "\"'`", "sql": "\"'", "css": "\"'"}     # rust: ' is a lifetime
-ALPHABET = ["nl", "sp", "a", "x", "d", "p"] + sorted(set(DELIMITERS) - {"x"}) + sorted({"`" + v for v in LANGUAGES.values()})
+ALPHABET = ["end", "nl", "sp", "a", "x", "d", "p"] + sorted(set(DELIMITERS) - {"x"}) + sorted({"`" + v for v in LANGUAGES.values()})
 
 
 def classify(ch):
@@ -34,6 +35,8 @@ INNER = {"UL", "OL", "TU", "TD", "F3", "Bu", "Bd", "E"}
 
 def line_type(q, c):
     t, sep = q
+    if c == "end":
+        return q, c
     if c[0] == "ln":
         return ("E", 1), c
     if c == "nl":
@@ -104,12 +107,15 @@ LINE_TYPES = ["BL", "P", "H1", "H2", "H3", "H4", "Q", "F", "HR", "ROW", "SEP"] +
 
 
 # A run that does not start with a line feed continues some earlier line: no height, no prefix.
+# app/render.js starts a piece this way, so that the block after it gets its space.
 CONT = ("ln", "P0", 0)
 
 
 # 2. forward over line starts only: fences, tables, nesting, lazy continuation, spacing
 # state = (previous block, blank line since, list indents)
 def blocks(q, nl):
+    if nl == CONT:
+        return ("P", 0, ()), nl
     prev, blank, stack = q
     t = nl[1]
     if prev == "K":
@@ -168,8 +174,10 @@ def prefix(q, x):
         return s, x
     if x[0] == "soft":
         return (">" if x[1] else "s"), "sp"
-    if q == "hide":
+    if q == "hide" or x == "end" and q[0] == "fence":
         return q, "h"
+    if x == "end":
+        return q, ("K", "u", q[1]) if q[0] == "code" else x
     if q[0] == "fence":
         return ("fence", x[1:]) if x[0] == "`" and x[1:] else q, "h"
     if q[0] == "code":
@@ -205,6 +213,9 @@ def prefix(q, x):
 def code(rules, s, c):
     if rules == "text":
         return "", "w"
+    if rules == "diff":     # the first character decides for the whole line
+        s = s or (c[0] if c[0] in "+-" else "p")
+        return s, {"+": "a", "-": "r"}.get(s, "w")
     if s == "c":
         return s, "c"
     if s[:1] == "b":
@@ -245,6 +256,13 @@ def pairs(q, x):
 # 4. reverse: lookahead for inline delimiters
 def ahead(q, x):
     kind, info = q
+    if x == "end":
+        return ("$", 0), x
+    if kind == "$":         # a marker that nothing follows yet
+        if x in ("*", "_", "~", "`", "["):
+            return q, "h"
+        if x == "]":
+            return ("p", x), "M"
     if x == "sp":
         return (("s", 1), "h") if q in (("|", 1), ("s", 1)) else (("s", 0), x)   # padding before a pipe
     if x == "pipe" or x[0] == "ln":
@@ -268,6 +286,8 @@ def ahead(q, x):
 # 5. forward: escapes and flanking. The last delimiter of a run acts, the others follow it
 def flank(q, x):
     before, run, n = q
+    if x == "end":
+        return ("s", "", 0), x
     if before == "\\" and x not in ("sp", "pipe") and x[0] != "ln":
         return ("p", "", 0), "a"
     if x == "esc":
@@ -301,6 +321,8 @@ def is_break(x):
 def span(q, x):
     if is_break(x):
         return 0, x
+    if x == "end":
+        return 0, "endc" if q else x
     if x == "`":
         return (0, "cc") if q else (1, "co")
     return (1, ("c", x)) if q else (0, x)
@@ -309,6 +331,8 @@ def span(q, x):
 def span_ok(q, x):
     if is_break(x):
         return 0, x
+    if x in ("end", "endc"):
+        return int(x == "endc"), x
     if x == "cc":
         return 1, x
     if x == "co":
@@ -322,6 +346,8 @@ def span_ok(q, x):
 def emphasis(q, x):
     if is_break(x):
         return ("", 0), x
+    if x in ("end", "endc"):
+        return ("", 0), (x, *q)
     if x[0] == "K" or x in ("h", "mk", "esc", "om", "tab", "co", "cc"):
         return q, x
     m, link = q
@@ -353,6 +379,8 @@ def emphasis(q, x):
 def emphasis_ok(q, x):
     if is_break(x):
         return ("", 0), x
+    if x[0] in ("end", "endc"):
+        return x[1:], x[0]
     if x[0] == "K" or x in ("h", "mk", "om", "tab", "co", "cc"):
         return q, x
     if x == "esc":
@@ -387,6 +415,8 @@ def look(m, link, q):
 
 # 10. reverse: hidden delimiters hide the rest of their run
 def follow(q, x):
+    if x in ("end", "endc"):
+        return 0, x
     if x == "hd":
         return 1, "h"
     if x[0] == "e":
@@ -400,16 +430,19 @@ def wrap_kind(kind):
     return kind if kind in ("P", "H1", "H2", "H3", "H4", "Q", "TH", "TR") else "X"
 
 
+EDGES = {"co": "CL", "cc": "CR", "end": "CU", "endc": "CX"}      # glyphs with one shape, whatever the character
+
+
 # 11. forward: block context + inline look -> typeface
 def face(q, x):
     if x[0] == "ln":
         return (x[1] if x[1][:2] in ("UL", "TU", "TD") else wrap_kind(x[1])), x
     if x == "mk":
         return q, ("mk", q)     # the list marker, replaced by a bullet or a box
-    if x[0] == "K":
-        return q, ("v", x[2], "K" + x[1])
-    if x in ("co", "cc"):
-        return q, ("tv" if q[0] == "T" else "v", "CL" if x == "co" else "CR")
+    if x[0] == "K":         # Kx: looks like Kw, but a name before "(" is not a function
+        return q, ("v", x[2], "Kx" if x[1] == "w" and x[2] in ("text", "diff") else "K" + x[1])
+    if x in EDGES:
+        return q, ("tv" if q[0] == "T" else "v", EDGES[x])
     if x in ("h", "tab", "pipe"):
         return q, x
     if x == "om":

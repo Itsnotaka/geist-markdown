@@ -1,0 +1,39 @@
+/* Palettes for Geist Markdown: font-palette: --github-light-default. Made with font/theme.py from the
+   GitHub themes in @pierre/highlights. Both derive from the GitHub theme, Copyright (c) 2020 Primer, MIT License.
+   Light: Copyright (c) 2025 Pyae Sone Aung, MIT License. Dark: github.com/MordFustang21/zed-github-dark, Apache License 2.0. */
+@font-palette-values --github-light-default {
+  font-family: "Geist Markdown", markdown;
+  override-colors:
+    0 #0550ae /* link */,
+    1 #626568 /* muted */,
+    2 #e9e9ea /* chip */,
+    3 #f4f4f4 /* panel */,
+    4 #d2d3d4 /* border */,
+    5 #59636e /* comment */,
+    6 #0a3069 /* string */,
+    7 #0550ae /* number */,
+    8 #cf222e /* keyword */,
+    9 #8250df /* function */,
+    10 #ffffff /* check */,
+    11 #116329 /* added */,
+    12 #82071e /* removed */,
+    13 #4d2d00 /* warn */;
+}
+@font-palette-values --github-dark-default {
+  font-family: "Geist Markdown", markdown;
+  override-colors:
+    0 #a5d6ff /* link */,
+    1 #a5abb1 /* muted */,
+    2 #23272d /* chip */,
+    3 #181c22 /* panel */,
+    4 #383d43 /* border */,
+    5 #8b949e /* comment */,
+    6 #a5d6ff /* string */,
+    7 #79c0ff /* number */,
+    8 #ff7b72 /* keyword */,
+    9 #d2a8ff /* function */,
+    10 #0d1117 /* check */,
+    11 #7ee787 /* added */,
+    12 #ffa198 /* removed */,
+    13 #d29922 /* warn */;
+}

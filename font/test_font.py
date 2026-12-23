@@ -4,18 +4,18 @@
 # ///
 """The font must agree with the Python parser glyph for glyph, and wrap inside the measure."""
 import os, random, re
+from concurrent.futures import ProcessPoolExecutor
 import uharfbuzz as hb
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 import parser as P
-from build import EM, FACES
+from build import EM, FACES, OTHER
 
 BITS = ["#", "##", "- ", "* ", "+ ", "1. ", "12) ", "> ", "**", "*", "***", "_", "__", "~~", "~", "`", "```", "```js\n", "```sql\n", "```css\n",
-        "```python\n", "```RUST\n", "```text\n", "```jsx1", "/*", "*/", "--", '"""',
+        "```python\n", "```RUST\n", "```text\n", "```diff\n", "```jsx1", "/*", "*/", "--", '"""',
         "[", "]", "](", ")", "(", "!", "![", "|", " | ", "| --- |", "---", "***", "- [ ] ", "- [x] ", "\\", "//", '"', "'",
         "\n", "\n", "\n", "\n\n", "  ", "    ", " ", " ", " ", "word", "a", "x", "42", "7", "return", "http", ".", ":", ",",
-        "caf\u00e9", "\u2014", "supercalifragilistic"]
+        "caf\u00e9", "\u2014", "\U0001fb3c", chr(OTHER), "\u251c\u2500", "supercalifragilistic"]
 FONT = hb.Font(hb.Face(hb.Blob.from_file_path(f"{ROOT}/public/GeistMarkdown.ttf")))
-rnd = random.Random(7)
 
 
 def shape(text, meas):
@@ -32,15 +32,24 @@ def shape(text, meas):
     return out
 
 
-def test_parser(n=3000):
+def drawn(face, c):
+    """The name of the glyph for a character in a face."""
+    if face in ("CL", "CR", "CU", "CX", "Ku"):
+        return face.replace("Ku", "CU")
+    if 0x1FB3C <= ord(c) <= OTHER:     # emoji: one glyph per size, and one with the code background
+        scales = list(dict.fromkeys(f[1] for f in FACES.values()))
+        return f"E{scales.index(FACES[face.replace('Kx', 'Kw')][1])}{'C' * (face == 'C')}.{ord(c):04x}"
+    return f"{face.replace('Kx', 'Kw')}.{ord(c):04x}"
+
+
+def test_parser(seed, n=750):
+    rnd = random.Random(seed)
     for _ in range(n):
-        text = "\n" + "".join(rnd.choice(BITS) for _ in range(rnd.randint(1, 60)))
-        want = [f"{s[-1]}." + ("" if s[-1] in ("CL", "CR") else f"{ord(' ' if c == chr(10) else c):04x}")
-                for s, c in zip(P.run(text), text) if s[0] in ("v", "tv", "sp")]
+        text = "\n" + "".join(rnd.choice(BITS) for _ in range(rnd.randint(1, 60))) + rnd.choice(["", P.END])
+        want = [drawn(s[-1], " " if c in ("\n", P.END) else c) for s, c in zip(P.run(text), text) if s[0] in ("v", "tv", "sp")]
         names = [g for g, _, _ in shape(text, rnd.choice([12, 23, 40, 64]))]
         # keyword and function colours are lookups of their own, not part of the parser
-        got = [re.sub(r"^K[kf]", "Kw", g[2:]).replace("00a0", "0020") + ("." if g in ("d.CL", "d.CR") else "")
-               for g in names if re.match(r"d\.([A-Z]\w*\.[0-9a-f]{4}|C[LR])$", g)]
+        got = [re.sub(r"^K[kfx]", "Kw", g[2:]).replace("00a0", "0020") for g in names if re.match(r"d\.([A-Z]\w*\.[0-9a-f]{4,5}|C[LRUX])$", g)]
         assert got == want, text
         assert not [g for g in names if g[0].isdigit() and "pipe" not in g], text      # state glyphs are cleaned up
     print(f"parser: {n} random documents match")
@@ -68,8 +77,18 @@ sql     SELECT Count(*) from t -- select
         kkkkkk fffff    kkkk   ccccccccc
 css     #id { color: #f50; } /* a */
                      nnnn    ccccccc
-text    if "a" /* 1
+text    if f("a") /* 1
         .
+diff    @@ -1 +1 @@ f(x)
+        .
+         return f(1)
+        .
+        + a = f(1)
+        aaaaaaaaaa
+        --- a/x "y
+        rrrrrrrrrr
+        + b" // c
+        aaaaaaaaa
 none    x = 1 // if
             n ccccc
 go      return
@@ -89,12 +108,13 @@ def test_highlight():
         blocks[-1][2].append("" if colours == "." else colours)
     for lang, code, want in blocks:
         glyphs = shape(f"\n```{lang}\n" + "\n".join(code) + "\n```", 60)
-        got = "".join(g[3].replace("w", " ") for g, _, _ in glyphs if re.match(r"d\.K\w\.", g))
+        got = "".join(g[3].replace("w", " ").replace("x", " ") for g, _, _ in glyphs if re.match(r"d\.K\w\.", g))
         assert got == "".join(w.ljust(len(c)) for c, w in zip(code, want)), (lang, code, got)
     print(f"highlight: {len(blocks)} blocks match")
 
 
-def test_wrap(n=600):
+def test_wrap(seed, n=150):
+    rnd = random.Random(seed)
     # every word fits a 12 em line at heading size
     words = "a in of the font will, shape lines. every WIDTH minimum illicit markdown waveform, paragraph".split()
     edges = []
@@ -112,6 +132,7 @@ def test_wrap(n=600):
 
 
 if __name__ == "__main__":
-    test_parser()
     test_highlight()
-    test_wrap()
+    with ProcessPoolExecutor(4) as pool:
+        for job in [pool.submit(test, seed) for test in (test_parser, test_wrap) for seed in range(4)]:
+            job.result()

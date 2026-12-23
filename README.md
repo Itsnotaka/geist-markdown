@@ -26,13 +26,34 @@ The website in `app/` is a playground:
   text-rendering: geometricPrecision;
   text-shadow: 0 0 40em transparent;       /* Chrome paints too small an area without it */
 }
+@supports (-moz-appearance: none) {
+  .markdown { text-shadow: none; }         /* Firefox does not need it, and it is slow there */
+}
 ```
 
 ```js
 el.textContent = '\u240a' + md.replaceAll('\n', '\u240a').replaceAll(' ', '\u00a0')
 ```
 
-Browsers shape each line separately, so line feeds have to become `U+240A` for the font to see the whole document. Safari needs a few more substitutions, see `app/flat.js`.
+Browsers shape each line separately, so line feeds have to become `U+240A` for the font to see the whole document. Emoji, texts of up to 32 characters in Firefox, and Safari need a few more substitutions. `app/flat.js` has them all.
+
+### Streaming
+
+End unfinished text with `▍` (`U+258D`). The font draws it as a caret and closes any bold, italic, code or link that is still open, so a reply does not show raw markers while it arrives. Leave it out once the text is complete.
+
+```js
+el.textContent = flat(reply + (done ? '' : '\u258d'), isWebKit())
+```
+
+### Themes
+
+`public/themes.css` has two palettes, `--github-light-default` and `--github-dark-default`:
+
+```css
+.markdown { font-palette: --github-light-default; }
+```
+
+`python3 font/theme.py theme.json` makes one from any Zed theme, such as the 75 in [`@pierre/highlights`](https://github.com/pierrecomputer/pierre/tree/main/packages/highlights/themes).
 
 `MEAS` is the line length in ems, from 12 to 64. At 0, the default, the font works one line at a time with normal horizontal text. That mode needs no script and runs in a `<textarea>` or a native text view, but nothing carries over between lines: no code blocks, no aligned columns.
 
@@ -40,7 +61,7 @@ Browsers shape each line separately, so line feeds have to become `U+240A` for t
 
 **Parsing.** `font/parser.py` is twelve small state machines. `font/fst.py` compiles each one to a lookup. Every character gets an invisible glyph that holds its state. A chained substitution can see glyphs it has already replaced, so state moves left to right. Reverse chained substitution (type 8) moves it right to left, which is how `**` finds out whether it is ever closed.
 
-**Line breaking.** One pass adds up each word's width from right to left and leaves it on the space before the word. The next pass runs left to right with "units left on this line" as its state, in steps of about 1/10 em. `MEAS` picks the starting value through feature variations.
+**Line breaking.** Each character's width goes into a glyph, and the glyphs of a word are joined until one holds the width of the whole word. The next pass runs left to right with "units left on this line" as its state, in steps of about 1/10 em, and looks at words, not characters. `MEAS` picks the starting value through feature variations.
 
 **Tables.** Each cell's width is summed onto the pipe that ends it. For each column, one pass carries the maximum down and another carries it back up.
 
@@ -50,34 +71,44 @@ Browsers shape each line separately, so line feeds have to become `U+240A` for t
 
 ## Supported
 
-Headings 1 to 6 (4 to 6 look the same), paragraphs with soft breaks, bold, italic, strikethrough, inline code, links, escapes, bulleted, numbered and task lists to three levels, quotes, fenced code, tables, rules.
+Headings 1 to 6 (4 to 6 look the same), paragraphs with soft breaks, bold, italic, strikethrough, inline code, links, escapes, bulleted, numbered and task lists to three levels, quotes, fenced code, diffs, tables, rules, 69 emoji.
 
 ## Limits
 
 - Links are drawn but cannot be clicked. Images show their alt text.
 - Not CommonMark. Missing: setext headings, indented code, nested quotes, lists or headings inside quotes, multi-backtick code spans, reference links, HTML, hard breaks, table alignment.
-- Latin text only. Emoji and other scripts fall back to another font and are not laid out.
+- Latin text only. Other scripts fall back to another font and are not laid out.
+- `font/sources/NotoEmoji.ttf` has 69 emoji, drawn in one color. The rest share a placeholder.
 - Tables and code lines do not wrap. Tables have at most 7 columns.
-- Copied text contains the substituted characters. Selection covers whole lines.
-- Assistive technology reads the raw markdown.
-- Code is highlighted by rules, picked by the language on the fence: C-like languages, Rust, Python-like languages, SQL and CSS. Anything else gets one general set.
+- Copied text contains the substituted characters, so emoji are lost. Selection covers whole lines.
+- Assistive technology reads the raw markdown, without the emoji.
+- Code is highlighted by rules, picked by the language on the fence: C-like languages, Rust, Python-like languages, SQL, CSS and diffs. Anything else gets one general set.
 - In Safari, a `<textarea>` using line mode has slightly wide gaps after list markers.
 - In Chrome, line mode needs `white-space: pre` for nested lists.
 
 ## Benchmark
 
-Milliseconds from new text to finished layout, median of 10, in a 640 px column on an Apple silicon Mac that was busy with other work. Painting is not included. `marked` does no code highlighting here.
+Milliseconds from new text to finished layout, median of 10, in a 640 px column, measured by the benchmark on the website in Playwright's browsers on an Apple silicon Mac that was busy with other work. Painting is not included. `marked` does no code highlighting here.
+
+A whole new document, in one text node:
 
 | Characters | Chrome: font | Chrome: marked | Firefox: font | Firefox: marked | WebKit: font | WebKit: marked |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1,000 | 8 | 1 | 9 | 2 | 19 | 1 |
-| 5,000 | 40 | 2 | 42 | 3 | 123 | 4 |
-| 10,000 | 80 | 3 | 82 | 4 | 287 | 6 |
-| 50,000 | 422 | 14 | 427 | 14 | 3,212 | 22 |
+| 1,000 | 2.2 | 0.7 | 2 | 2 | 6 | 1 |
+| 5,000 | 10.5 | 1.7 | 9 | 2 | 38 | 3 |
+| 10,000 | 21.4 | 2.9 | 19 | 3 | 105 | 5 |
+| 50,000 | 134 | 12 | 106 | 12 | 1,745 | 22 |
 
-These are from the first version. The font now takes about 2.4 times less CPU time to shape in HarfBuzz, so expect lower numbers in Chrome and Firefox.
+One word typed into the document, with `app/render.js` for the font:
 
-The whole text is shaped again on every change, so this is also the cost of a keystroke.
+| Characters | Chrome: font | Chrome: marked | Firefox: font | Firefox: marked | WebKit: font | WebKit: marked |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1,000 | 1.1 | 0.4 | 2 | 1 | 3 | 1 |
+| 5,000 | 1.4 | 1.3 | 1 | 2 | 3 | 3 |
+| 10,000 | 1.5 | 2.7 | 1 | 3 | 3 | 5 |
+| 50,000 | 1.5 | 12.2 | 2 | 12 | 3 | 24 |
+
+Firefox and WebKit time in whole milliseconds. `render.js` cuts the text into pieces at empty lines where the font starts afresh, and only gives the browser the pieces that changed, so an edit or a streamed token costs about the same at any length. It looks for split points and nothing else; the font still does the parsing.
 
 ## Build
 
@@ -85,12 +116,12 @@ The whole text is shaped again on every change, so this is also the cost of a ke
 pnpm install
 pnpm build    # the website, into out/
 pnpm font     # rebuild the fonts, needs uv: the full one in public/, and a smaller one without line mode for the website
-pnpm test     # font against parser on 3,000 random documents, code colors, line wrapping
+pnpm test     # font against parser on 3,000 random documents, code colors, line wrapping, render.js against one text node
 ```
 
 ## Film
 
-`film/` holds a 10 second film about the font, made in code. The site does not host the video. It is a separate project: `pnpm install` there, then `pnpm dev` to scrub or `pnpm render --height 2160` for the MP4. After changing the font or the text, run `pnpm glyphs`.
+`film/` and `film-2/` (streaming, emoji, diffs and themes) hold 10 second films about the font, made in code. The site does not host the videos. Each is a separate project: `pnpm install` there, then `pnpm dev` to scrub or `pnpm render --height 2160` for the MP4. After changing the font or the text, run `pnpm glyphs`.
 
 ## License
 

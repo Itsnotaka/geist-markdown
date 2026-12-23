@@ -1,3 +1,5 @@
+@import "../public/themes.css";
+
 /* The full font. Browsers fetch it when "Use the font here" is ticked. */
 @font-face { font-family: "Geist Markdown"; src: url("../public/GeistMarkdown.woff2") format("woff2"); }
 
@@ -15,6 +17,11 @@
   text-shadow: 0 0 40em transparent; /* Blink: paint the whole width */
   width: 100%;
 }
+/* Firefox blurs even a transparent shadow, which takes longer than all the rest. */
+@supports (-moz-appearance: none) { .markdown { text-shadow: none; } }
+/* app/render.js: pieces are stacked like paragraphs */
+.markdown:has(> div) { writing-mode: horizontal-tb; display: flow-root; }
+.markdown > div { writing-mode: vertical-lr; }
 
 :root {
   color-scheme: light dark;
@@ -25,6 +32,8 @@
   --line: light-dark(#eaeaea, #2e2e2e);
 }
 @media (prefers-color-scheme: dark) { .markdown, textarea { font-palette: dark; } }
+.markdown[data-theme="github"] { font-palette: --github-light-default; }
+@media (prefers-color-scheme: dark) { .markdown[data-theme="github"] { font-palette: --github-dark-default; } }
 
 * { box-sizing: border-box; margin: 0; }
 html { scroll-behavior: smooth; }
@@ -63,7 +72,8 @@ button:disabled { color: var(--dim); cursor: default; }
 .bar > :first-child { margin-right: auto; overflow: hidden; text-overflow: ellipsis; }
 .bar label:has(input) { display: flex; align-items: center; gap: 8px; }
 .bar input { accent-color: var(--fg); margin: 0; }
-.bar button { height: 32px; padding-inline: 12px; border-radius: 6px; }
+.bar :is(button, select) { height: 32px; padding-inline: 12px; border-radius: 6px; }
+.bar select { padding-inline: 8px; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); }
 .bar button[aria-expanded="true"] { background: var(--fg); color: var(--bg); }
 textarea, .scroll { display: block; width: 100%; height: 560px; padding: 20px; overflow: auto; }
 textarea { border: 0; resize: none; background: var(--quiet); color: inherit; white-space: pre; font: 13px/22px var(--font-mono), monospace; }

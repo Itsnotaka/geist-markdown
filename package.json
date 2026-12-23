@@ -9,7 +9,7 @@
     "build": "next build",
     "typecheck": "next typegen && tsc --noEmit",
     "font": "uv run font/build.py",
-    "test": "uv run font/test_font.py"
+    "test": "uv run font/test_font.py && node font/test_render.mjs"
   },
   "dependencies": {
     "harfbuzzjs": "^1.6.4",

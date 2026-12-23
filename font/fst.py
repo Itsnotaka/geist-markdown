@@ -26,6 +26,8 @@ class Compiler:
         self.lookups = []
         self.names = []       # pass names, for the inspector
         self.sets = []        # GDEF mark glyph sets
+        self.last = []        # glyphs that end the glyph order, in this order
+        self.classes = {}     # attachment classes of glyphs that are not in class 1
 
     def g(self, key):
         return self.glyphs.setdefault(key, f"{len(self.glyphs)}:{json.dumps(key)}")
@@ -62,6 +64,15 @@ class Compiler:
         st.mapping = mapping
         return self.lookup(2, [st], **kw)
 
+    @staticmethod
+    def records(actions):
+        out = []
+        for pos, lk in actions:
+            r = ot.SubstLookupRecord()
+            r.SequenceIndex, r.LookupListIndex = pos, lk
+            out.append(r)
+        return out
+
     def rule(self, back, inp, look, actions):
         """One type 6 format 3 subtable. back is nearest first."""
         st = ot.ChainContextSubst()
@@ -69,11 +80,41 @@ class Compiler:
         st.BacktrackCoverage = [self.cov(b) for b in back]
         st.InputCoverage = [self.cov(i) for i in inp]
         st.LookAheadCoverage = [self.cov(x) for x in look]
-        st.SubstLookupRecord = []
-        for pos, lk in actions:
-            r = ot.SubstLookupRecord()
-            r.SequenceIndex, r.LookupListIndex = pos, lk
-            st.SubstLookupRecord.append(r)
+        st.SubstLookupRecord = self.records(actions)
+        return st
+
+    def ligatures(self, mapping, **kw):
+        """mapping is {(glyph, glyph, ...): glyph}. The shaper tries them in this order."""
+        st = ot.LigatureSubst()
+        st.ligatures = {}
+        for (first, *rest), out in mapping.items():
+            lig = ot.Ligature()
+            lig.Component, lig.LigGlyph, lig.CompCount = rest, out, len(rest) + 1
+            st.ligatures.setdefault(first, []).append(lig)
+        return self.lookup(4, [st], **kw)
+
+    def by_class(self, sets, rules, ahead=(), heads=None):
+        """One type 6 format 2 subtable. sets are the disjoint glyph sets of the input, numbered from 1, ahead those of the lookahead.
+        rules is [(input classes, lookahead classes, actions)]. The class of the first glyph, one of the first `heads` sets,
+        selects its rules directly, however many sets there are."""
+        heads = heads or len(sets)
+        st = ot.ChainContextSubst()
+        st.Format, st.Coverage = 2, self.cov(g for gs in sets[:heads] for g in gs)
+        for field, of in (("BacktrackClassDef", ()), ("InputClassDef", sets), ("LookAheadClassDef", ahead)):
+            setattr(st, field, ot.ClassDef())
+            getattr(st, field).classDefs = {g: i for i, gs in enumerate(of, 1) for g in gs}
+        st.ChainSubClassSet = [None] * (heads + 1)
+        for (first, *inp), look, actions in rules:
+            rule = ot.ChainSubClassRule()
+            rule.Backtrack, rule.Input, rule.LookAhead, rule.SubstLookupRecord = [], inp, look, []
+            for pos, lk in actions:
+                r = ot.SubstLookupRecord()
+                r.SequenceIndex, r.LookupListIndex = pos, lk
+                rule.SubstLookupRecord.append(r)
+            if not st.ChainSubClassSet[first]:
+                st.ChainSubClassSet[first] = ot.ChainSubClassSet()
+                st.ChainSubClassSet[first].ChainSubClassRule = []
+            st.ChainSubClassSet[first].ChainSubClassRule.append(rule)
         return st
 
     def after(self, inputs, rules, default=None):
@@ -94,6 +135,57 @@ class Compiler:
             rule.Backtrack, rule.Input, rule.LookAhead, rule.SubstLookupRecord = back, [], [], [record]
             found.ChainSubClassRule.append(rule)
         st.ChainSubClassSet = [None, found]
+        return st
+
+    def context(self, classes, sets):
+        """One type 5 format 2 subtable. classes lists the glyphs of class 1 and up.
+        sets is {class of the first glyph: [(classes of the glyphs after it, actions)]}."""
+        st = ot.ContextSubst()
+        st.Format, st.Coverage, st.ClassDef = 2, self.cov(g for c in sets for g in classes[c - 1]), ot.ClassDef()
+        st.ClassDef.classDefs = {g: i for i, glyphs in enumerate(classes, 1) for g in glyphs}
+        st.SubClassSet = [None] * (len(classes) + 1)
+        for c, rules in sets.items():
+            st.SubClassSet[c] = ot.SubClassSet()
+            st.SubClassSet[c].SubClassRule = []
+            for rest, actions in rules:
+                rule = ot.SubClassRule()
+                rule.Class, rule.SubstLookupRecord = rest, self.records(actions)
+                st.SubClassSet[c].SubClassRule.append(rule)
+        return st
+
+    def chain(self, back, inputs, look, sets):
+        """One type 6 format 2 subtable. back, inputs and look list the glyphs of class 1 and up.
+        sets is {class of the first glyph: [(classes before it, classes after it, classes that follow, actions)]}."""
+        st = ot.ChainContextSubst()
+        st.Format, st.Coverage = 2, self.cov(g for c in sets for g in inputs[c - 1])
+        for part, classes in (("Backtrack", back), ("Input", inputs), ("LookAhead", look)):
+            classdef = ot.ClassDef()
+            classdef.classDefs = {g: i for i, glyphs in enumerate(classes, 1) for g in glyphs}
+            setattr(st, part + "ClassDef", classdef)
+        st.ChainSubClassSet = [None] * (len(inputs) + 1)
+        for c, rules in sets.items():
+            found = st.ChainSubClassSet[c] = ot.ChainSubClassSet()
+            found.ChainSubClassRule = []
+            for before, rest, after, actions in rules:
+                rule = ot.ChainSubClassRule()
+                rule.Backtrack, rule.Input, rule.LookAhead, rule.SubstLookupRecord = before, rest, after, self.records(actions)
+                found.ChainSubClassRule.append(rule)
+        return st
+
+    def one_then(self, first, sets, rules):
+        """One type 6 format 2 subtable: a glyph of first, then others by set. rules is [([numbers of the sets, from 1], actions)]."""
+        st = ot.ChainContextSubst()
+        st.Format, st.Coverage = 2, self.cov(first)
+        st.BacktrackClassDef, st.InputClassDef, st.LookAheadClassDef = ot.ClassDef(), ot.ClassDef(), ot.ClassDef()
+        st.BacktrackClassDef.classDefs = st.LookAheadClassDef.classDefs = {}
+        st.InputClassDef.classDefs = {g: i for i, glyphs in enumerate(sets, 1) for g in glyphs}
+        found = ot.ChainSubClassSet()
+        found.ChainSubClassRule = []
+        for inp, actions in rules:
+            rule = ot.ChainSubClassRule()
+            rule.Backtrack, rule.Input, rule.LookAhead, rule.SubstLookupRecord = [], inp, [], self.records(actions)
+            found.ChainSubClassRule.append(rule)
+        st.ChainSubClassSet = [None] + [found] * len(sets)      # stored once
         return st
 
     def rev_rule(self, look, mapping):

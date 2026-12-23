@@ -11,7 +11,8 @@ const down = -font.hExtents().descender
 
 const html = s => String(s).replace(/[&<]/g, c => `&#${c.charCodeAt(0)};`)
 const words = symbol => [symbol].flat(Infinity).join(' ')
-let text, glyphs, steps, selected = 1
+const inspecting = () => document.body.classList.contains('inspecting')
+let text = '', glyphs, steps, selected = 1
 
 // names of the glyphs each character has become, by character index
 const byCharacter = infos => {
@@ -25,6 +26,7 @@ const byCharacter = infos => {
 }
 
 function shape() {
+  if (!inspecting()) return
   text = out.textContent
   const style = getComputedStyle(out)
   const scale = parseFloat(style.fontSize) / face.upem
@@ -91,6 +93,7 @@ function select(index) {
 }
 
 out.onclick = e => {
+  if (!inspecting()) return
   const { left, top } = out.getBoundingClientRect()
   const [px, py] = [e.clientX - left, e.clientY - top]
   const distance = ({ box: [x, y, w, h] }) => Math.hypot(Math.max(x - px, 0, px - x - w), Math.max(y - py, 0, py - y - h))
@@ -98,7 +101,9 @@ out.onclick = e => {
   select(letters.reduce((a, b) => distance(b) < distance(a) ? b : a).cluster)
 }
 $('source').onclick = $('source').onkeyup = () => {
-  const index = flat($('source').value.slice(0, $('source').selectionStart), isWebKit()).length
+  if (!inspecting()) return
+  const rest = 'x'.repeat(33)      // long enough that flat() adds no padding
+  const index = flat($('source').value.slice(0, $('source').selectionStart) + rest, isWebKit()).length - rest.length
   if (index < text.length) select(index)
 }
 new MutationObserver(shape).observe(out, { childList: true })
