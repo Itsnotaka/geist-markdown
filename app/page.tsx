@@ -65,7 +65,7 @@ export default function Page() {
         <div className="hero">
           <h1>A font that renders markdown</h1>
           <div>
-            <p>The page holds raw markdown in one text node. An OpenType font parses it, breaks the lines, and lays out headings, lists, tables, and code.</p>
+            <p>The page holds raw markdown as plain text. An OpenType font parses it, breaks the lines, and lays out headings, lists, tables, code, and emoji, even while a reply is still streaming in.</p>
             <Actions />
           </div>
         </div>
