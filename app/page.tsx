@@ -90,11 +90,11 @@ export default function Page() {
             <div>
               <div className="bar">
                 <span id="stats">Rendered by the font</span>
+                <label><input type="checkbox" id="off" /> Font off</label>
                 <select id="theme" aria-label="Theme" defaultValue="geist">
                   <option value="geist">Geist</option>
                   <option value="github">GitHub</option>
                 </select>
-                <label><input type="checkbox" id="off" /> Font off</label>
                 <button id="stream">Stream</button>
                 <button id="inspect" aria-expanded="false">Inspect</button>
               </div>

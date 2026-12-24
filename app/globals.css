@@ -57,8 +57,8 @@ button:disabled { color: var(--dim); cursor: default; }
 .bar select { padding-inline: 8px; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); }
 .bar button[aria-expanded="true"] { background: var(--fg); color: var(--bg); }
 textarea, .scroll { display: block; width: 100%; height: 560px; padding: 20px; overflow: auto; }
-textarea { border: 0; resize: none; background: var(--quiet); color: inherit; white-space: pre; font: 13px/22px var(--font-mono), monospace; }
-textarea.live { font: 15px/1.75 "Geist Markdown"; }
+textarea { border: 0; resize: none; background: var(--quiet); color: inherit; white-space: pre-wrap; font: 13px/22px var(--font-mono), monospace; }
+textarea.live { font: 15px/1.75 "Geist Markdown"; white-space: pre; } /* Chrome needs pre for nested lists */
 textarea:focus-visible, .scroll:focus-visible { outline-offset: -2px; }
 .playground .markdown-box { position: relative; min-width: 220px; max-width: 100%; padding-bottom: 16px; resize: horizontal; overflow: hidden; }
 .markdown.off { font: 13px/22px var(--font-mono), monospace; writing-mode: horizontal-tb; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -142,4 +142,10 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8p
   .rows > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   dl div { grid-template-columns: 112px 1fr; gap: 16px; }
   .closing { padding-block: 64px; }
+}
+/* The status and Font off in one row, the other controls in the next. */
+@media (max-width: 680px) {
+  .panes > div + div .bar { flex-wrap: wrap; gap: 8px; height: auto; padding-block: 8px; }
+  #stats { flex: 1 0 0; min-width: calc(100% - 100px); font-size: 13px; }
+  .panes > div + div .bar :is(button, select) { flex: 1 0 60px; min-width: 0; padding-inline: 8px; }
 }
