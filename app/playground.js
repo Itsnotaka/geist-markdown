@@ -1,5 +1,4 @@
-import { flat, isWebKit } from './flat.js'
-import { align, render } from './render.js'
+import { flat, isWebKit, render } from 'geist-markdown'
 
 const $ = id => document.getElementById(id)
 const measure = start => {
@@ -10,7 +9,7 @@ const measure = start => {
 const update = md => {
   const start = performance.now()
   if ($('off').checked || document.body.classList.contains('inspecting')) $('out').textContent = flat(md, isWebKit())
-  else render($('out'), md, isWebKit())
+  else render($('out'), md, { lazy: false })      // so that the time shown is that of the whole document
   measure(start)
 }
 const text = () => $('source').value.trimEnd()
@@ -30,20 +29,11 @@ $('stream').onclick = () => {
   }
   next(start)
 }
-let width
-new ResizeObserver(([{ contentRect }]) => {
-  if (width !== (width = contentRect.width)) align($('out'))
-}).observe($('out'))
 $('theme').onchange = e => $('out').dataset.theme = e.target.value
 $('inspect').onclick = async () => {
   $('inspect').ariaExpanded = document.body.classList.toggle('inspecting')
   show()
   await import('./inspector.js')
-}
-$('bench').onclick = async () => {
-  $('bench').disabled = true
-  await (await import('./bench.js')).bench()
-  $('bench').disabled = false
 }
 $('live').onchange = e => $('source').classList.toggle('live', e.target.checked)
 $('off').onchange = e => {

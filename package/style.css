@@ -1,0 +1,22 @@
+/* The font face, and the box it draws in. Set --font-markdown to use a face you have already loaded, as next/font does. */
+@font-face { font-family: "Geist Markdown Document"; src: url("./geist-markdown.woff2") format("woff2"); font-display: block; }
+.markdown-box, geist-markdown { container-type: inline-size; }
+geist-markdown:not([hidden]) { display: block; }
+.markdown {
+  --size: 16px;
+  font: var(--size) var(--font-markdown, "Geist Markdown Document"); /* line-height has to stay normal */
+  font-variation-settings: "MEAS" calc(100cqw / 1em);
+  font-palette: light;
+  white-space: pre;
+  writing-mode: vertical-lr; /* the run's length becomes the height */
+  text-orientation: sideways;
+  text-rendering: geometricPrecision;
+  text-shadow: 0 0 40em transparent; /* Blink: paint the whole width */
+  width: 100%;
+}
+/* Firefox and WebKit paint it all without. There a shadow costs more than the rest, even a transparent one. */
+@supports (-moz-appearance: none) or (-webkit-nbsp-mode: space) { .markdown { text-shadow: none; } }
+/* The pieces from render() and html(), stacked like paragraphs. */
+.markdown:has(> div) { writing-mode: horizontal-tb; display: flow-root; }
+.markdown > div { writing-mode: vertical-lr; width: 100%; position: relative; overflow-clip-margin: 40em; }
+@media print { .markdown > div { content-visibility: visible !important; } }

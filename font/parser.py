@@ -107,7 +107,7 @@ LINE_TYPES = ["BL", "P", "H1", "H2", "H3", "H4", "Q", "F", "HR", "ROW", "SEP"] +
 
 
 # A run that does not start with a line feed continues some earlier line: no height, no prefix.
-# app/render.js starts a piece this way, so that the block after it gets its space.
+# package/render.js starts a piece this way, so that the block after it gets its space.
 CONT = ("ln", "P0", 0)
 
 
@@ -153,7 +153,7 @@ def blocks(q, nl):
     return ("L" + (prev[1] if same else t[0]), 0, stack), ("ln", t + str(len(stack) - 1), 1 if same else gap)
 
 
-# 3. forward: consume block prefixes, classify code
+# 3. forward: consume block prefixes, classify code. "h" is hidden, "g" is hidden inside a paragraph.
 def prefix(q, x):
     if x[0] == "ln":
         k = x[1]
@@ -173,7 +173,7 @@ def prefix(q, x):
             s = "tu"
         return s, x
     if x[0] == "soft":
-        return (">" if x[1] else "s"), "sp"
+        return (">>" if x[1] else "ss"), "sp"
     if q == "hide" or x == "end" and q[0] == "fence":
         return q, "h"
     if x == "end":
@@ -188,6 +188,8 @@ def prefix(q, x):
         return q, "h"
     if q == ">" and c in (">", "sp"):
         return q, "h"
+    if q == ">>" and c in (">", "sp") or q == "ss" and c == "sp":
+        return q, "g"
     if q in ("u", "tu"):
         if c == "sp":
             return q, "h"
@@ -195,11 +197,11 @@ def prefix(q, x):
             return ("s" if q == "u" else "box"), "mk"
     if q == "box":
         return ("s" if c == "]" else q), "h"
-    if q == "o":
-        if c == "sp":
-            return q, "h"
-        return ("o." if c in (".", ")") else q), "om"
-    if q == "o.":
+    if q == "o" and c == "sp":
+        return q, "h"
+    if q == "o" and c in ("d", ".", ")"):
+        return (q if c == "d" else "o."), "om"
+    if q == "o." and c == "sp":
         return "s", "tab"
     if q in ("t", "t|"):
         if c == "|":
@@ -260,11 +262,11 @@ def ahead(q, x):
         return ("$", 0), x
     if kind == "$":         # a marker that nothing follows yet
         if x in ("*", "_", "~", "`", "["):
-            return q, "h"
+            return q, "g"
         if x == "]":
             return ("p", x), "M"
     if x == "sp":
-        return (("s", 1), "h") if q in (("|", 1), ("s", 1)) else (("s", 0), x)   # padding before a pipe
+        return (("s", 1), "g") if q in (("|", 1), ("s", 1)) else (("s", 0), x)   # padding before a pipe
     if x == "pipe" or x[0] == "ln":
         return ("|", int(x == "pipe")), x
     if x == "\\":
@@ -277,7 +279,7 @@ def ahead(q, x):
         after = info[1] if kind == "*" and info[0] == x else {"s": "s", "|": "s", "w": "w"}.get(kind, "p")
         last = not (kind == "*" and info[0] == x)
         return ("*", (x, after)), (x, after, int(last))
-    if x in ("a", "x", "d") or x[0] == "K" or x in ("h", "mk", "om", "tab"):
+    if x in ("a", "x", "d") or x[0] == "K" or x in ("h", "g", "mk", "om", "tab"):
         return ("w", 0), "a" if x in ("x", "d") else x
     keep = x if x in ("`", "[", "(", ")") else "p"
     return ("p", x if x in ("(", "[") else 0), keep
@@ -286,9 +288,11 @@ def ahead(q, x):
 # 5. forward: escapes and flanking. The last delimiter of a run acts, the others follow it
 def flank(q, x):
     before, run, n = q
+    if x[0] == "K":
+        return ("p", "", 0), x
     if x == "end":
         return ("s", "", 0), x
-    if before == "\\" and x not in ("sp", "pipe") and x[0] != "ln":
+    if before == "\\" and x not in ("sp", "pipe", "h", "mk", "om", "tab") and x[0] != "ln":
         return ("p", "", 0), "a"
     if x == "esc":
         return ("\\", "", 0), "esc"
@@ -306,7 +310,7 @@ def flank(q, x):
             closes = False
         kind = {"~~": "s", "*": "i", "**": "b", "***": "bi"}.get(ch.replace("_", "*") * n)
         return ("p", "", 0), ("E", kind, int(opens), int(closes)) if kind and (opens or closes) else ("E", "", 0, 0)
-    if x in ("sp", "pipe", "h", "mk") or x[0] == "ln":
+    if x in ("sp", "pipe", "h", "g", "mk") or x[0] == "ln":
         return ("s", "", 0), x
     if x == "a":
         return ("w", "", 0), "a"
@@ -315,7 +319,7 @@ def flank(q, x):
 
 # 6, 7. code spans: open, then drop the ones that never close
 def is_break(x):
-    return x == "pipe" or x[0] == "ln"
+    return x == "pipe" or x[0] in ("ln", "K")
 
 
 def span(q, x):
@@ -339,16 +343,19 @@ def span_ok(q, x):
         return 0, "co" if q else "a"
     if x[0] == "c":
         return q, "c" if q else x[1]
-    return q, x
+    return 0, x
+
+
+PREFIX = ("h", "mk", "om", "tab")       # these only come before the text of a line
 
 
 # 8, 9. emphasis and links: a mode set going right, "a closer exists" going left
 def emphasis(q, x):
-    if is_break(x):
+    if is_break(x) or x in PREFIX:
         return ("", 0), x
     if x in ("end", "endc"):
         return ("", 0), (x, *q)
-    if x[0] == "K" or x in ("h", "mk", "esc", "om", "tab", "co", "cc"):
+    if x in ("g", "esc", "co", "cc"):
         return q, x
     m, link = q
     if link == 2:
@@ -377,13 +384,13 @@ def emphasis(q, x):
 
 
 def emphasis_ok(q, x):
-    if is_break(x):
+    if is_break(x) or x in PREFIX:
         return ("", 0), x
     if x[0] in ("end", "endc"):
         return x[1:], x[0]
-    if x[0] == "K" or x in ("h", "mk", "om", "tab", "co", "cc"):
+    if x in ("co", "cc"):
         return q, x
-    if x == "esc":
+    if x in ("g", "esc"):
         return q, "h"
     need, link = q
     role = x[0]
@@ -427,7 +434,7 @@ def follow(q, x):
 def wrap_kind(kind):
     if kind[:2] in ("UL", "OL", "TU", "TD"):
         return "L" + kind[2]
-    return kind if kind in ("P", "H1", "H2", "H3", "H4", "Q", "TH", "TR") else "X"
+    return kind if kind in ("P", "H1", "H2", "H3", "H4", "Q", "TH", "TR") else "P"
 
 
 EDGES = {"co": "CL", "cc": "CR", "end": "CU", "endc": "CX"}      # glyphs with one shape, whatever the character
@@ -440,9 +447,10 @@ def face(q, x):
     if x == "mk":
         return q, ("mk", q)     # the list marker, replaced by a bullet or a box
     if x[0] == "K":         # Kx: looks like Kw, but a name before "(" is not a function
-        return q, ("v", x[2], "Kx" if x[1] == "w" and x[2] in ("text", "diff") else "K" + x[1])
+        return "P", ("v", x[2], "Kx" if x[1] == "w" and x[2] in ("text", "diff") else "K" + x[1])
+    cell = q in ("TH", "TR")        # which does not wrap
     if x in EDGES:
-        return q, ("tv" if q[0] == "T" else "v", EDGES[x])
+        return q, ("tv" if cell else "v", EDGES[x])
     if x in ("h", "tab", "pipe"):
         return q, x
     if x == "om":
@@ -461,7 +469,7 @@ def face(q, x):
         f = {"R": "Q", "I": "QI"}.get(f, f)
     elif q == "TH":
         f = "TH"
-    if q[0] == "T":
+    if cell:
         return q, ("tv", f)
     if role == "sp":
         return q, ("sp", wrap_kind(q) if len(q) == 3 else q, f)
@@ -477,12 +485,18 @@ PASSES = [
 ]
 
 
-def run(text):
-    """The final symbol of each character. text starts with a line feed."""
+def symbols(text):
+    """The first symbol of each character."""
     row = [classify(c) for c in text]
     for m in re.finditer(r"(?<=``)`([a-z]+)(?![a-z0-9_])", text, re.I):
         if m[1].lower() in LANGUAGES:
             row[m.start()] = "`" + LANGUAGES[m[1].lower()]
+    return row
+
+
+def run(text):
+    """The final symbol of each character. text starts with a line feed."""
+    row = symbols(text)
     for name, how, q, step in PASSES:
         idx = [i for i, x in enumerate(row) if how != "lines" or x[0] == "nl"]
         for i in reversed(idx) if how == "reverse" else idx:

@@ -42,17 +42,36 @@ def drawn(face, c):
     return f"{face.replace('Kx', 'Kw')}.{ord(c):04x}"
 
 
+def check(text, meas):
+    want = [drawn(s[-1], " " if c in ("\n", P.END) else c) for s, c in zip(P.run(text), text) if s[0] in ("v", "tv", "sp")]
+    names = [g for g, _, _ in shape(text, meas)]
+    # keyword and function colours are lookups of their own, not part of the parser
+    got = [re.sub(r"^K[kfx]", "Kw", g[2:]).replace("00a0", "0020") for g in names if re.match(r"d\.([A-Z]\w*\.[0-9a-f]{4,5}|C[LRUX])$", g)]
+    assert got == want, text[:500]
+    assert not [g for g in names if g[0].isdigit() and "pipe" not in g], text[:500]      # state glyphs are cleaned up
+
+
 def test_parser(seed, n=750):
     rnd = random.Random(seed)
     for _ in range(n):
-        text = "\n" + "".join(rnd.choice(BITS) for _ in range(rnd.randint(1, 60))) + rnd.choice(["", P.END])
-        want = [drawn(s[-1], " " if c in ("\n", P.END) else c) for s, c in zip(P.run(text), text) if s[0] in ("v", "tv", "sp")]
-        names = [g for g, _, _ in shape(text, rnd.choice([12, 23, 40, 64]))]
-        # keyword and function colours are lookups of their own, not part of the parser
-        got = [re.sub(r"^K[kfx]", "Kw", g[2:]).replace("00a0", "0020") for g in names if re.match(r"d\.([A-Z]\w*\.[0-9a-f]{4,5}|C[LRUX])$", g)]
-        assert got == want, text
-        assert not [g for g in names if g[0].isdigit() and "pipe" not in g], text      # state glyphs are cleaned up
+        check("\n" + "".join(rnd.choice(BITS) for _ in range(rnd.randint(1, 60))) + rnd.choice(["", P.END]), rnd.choice([12, 23, 40, 64]))
     print(f"parser: {n} random documents match")
+
+
+def test_long(n=20000):
+    """HarfBuzz gives up on a text that takes too many steps, and shape() raises then. So no lookup may search far for each character."""
+    word, rnd = "w" * n, random.Random(0)
+    base64, signs = ("".join(rnd.choices(chars, k=n)) for chars in ("abcXYZ0189+/", "=.,:;()"))
+    texts = {"prose": word, "bold": f"**{word}**", "heading": f"# {word}", "task": f"- [ ] {word}", "code span": f"`{word}`", "code": f"```js\n{word}\n```",
+             "table": f"| a | b |\n| --- | --- |\n| {word} | c |", "digits": "7" * n, "base64": base64, "signs": signs, "base64 in code": f"```\n{base64}\n```",
+             "base64 in a table": f"| a |\n| --- |\n| {base64} |"}
+    for name, text in texts.items():
+        for around in ("\n{}", "\nbefore it\n\n{}\n\nand after"):
+            try:
+                check(around.format(text), 40)
+            except MemoryError:
+                raise AssertionError(f"HarfBuzz gave up: {name}") from None
+    print(f"long: {len(texts)} texts with {n} characters and no space match")
 
 
 # One letter under each character: k keyword, f function, s string, n number, c comment.
@@ -120,7 +139,7 @@ def test_wrap(seed, n=150):
     edges = []
     for _ in range(n):
         meas = rnd.randint(12, 64)
-        prefix, indent = rnd.choice([("", 0), ("- ", 1.6), ("> ", 1.2), ("# ", 0), ("### ", 0)])
+        prefix, indent = rnd.choice([("", 0), ("- ", 1.6), ("- [ ] ", 1.6), ("  - [x] ", 3.2), ("> ", 1.2), ("# ", 0), ("### ", 0)])
         mark = rnd.choice(["", "", "**", "*", "`"])
         ink = [(x, y) for g, x, y in shape("\n" + prefix + " ".join(mark + rnd.choice(words) + mark for _ in range(120)), meas)
                if g[:2] == "d." and g.split(".")[1] in FACES]
@@ -134,5 +153,5 @@ def test_wrap(seed, n=150):
 if __name__ == "__main__":
     test_highlight()
     with ProcessPoolExecutor(4) as pool:
-        for job in [pool.submit(test, seed) for test in (test_parser, test_wrap) for seed in range(4)]:
+        for job in [pool.submit(test_long), *(pool.submit(test, seed) for test in (test_parser, test_wrap) for seed in range(4))]:
             job.result()

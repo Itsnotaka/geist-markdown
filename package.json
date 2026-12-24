@@ -1,5 +1,5 @@
 {
-  "name": "geist-markdown",
+  "name": "geist-markdown-site",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
@@ -9,18 +9,27 @@
     "build": "next build",
     "typecheck": "next typegen && tsc --noEmit",
     "font": "uv run font/build.py",
-    "test": "uv run font/test_font.py && node font/test_render.mjs"
+    "test": "uv run font/test_font.py && node font/test_render.mjs && node package/test/browser.mjs",
+    "bench": "node bench/run.mjs"
   },
   "dependencies": {
+    "@pierre/highlights": "^0.7.0",
+    "@shikijs/langs-precompiled": "^4.8.2",
+    "geist-markdown": "link:package",
     "harfbuzzjs": "^1.6.4",
+    "highlight.js": "^11.13.0",
     "marked": "^18.4.4",
     "next": "^16.5.3",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "shiki": "^4.8.2"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
-    "typescript": "^7.1.2"
+    "@vitejs/plugin-react": "^6.4.0",
+    "playwright": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
   }
 }

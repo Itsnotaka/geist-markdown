@@ -11,6 +11,7 @@ MEAS = em  document mode: the text is one run, the font wraps it to MEAS ems and
            length is the height of the document and CSS sizes the box.
 """
 import io, json, os, re
+from collections import Counter
 import brotli
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from math import cos, pi, sin
@@ -24,12 +25,13 @@ from fontTools.ttLib import TTFont, newTable, woff2
 from fontTools.ttLib.tables import otTables as ot
 from fontTools.ttLib.tables.TupleVariation import TupleVariation
 from fontTools.varLib import builder, featureVars, instancer
-from fst import FILTER_SET, IGNORE_BASE, IGNORE_MARKS, Compiler
+from fst import FILTER_SET, IGNORE_BASE, IGNORE_LIGATURES, IGNORE_MARKS, Compiler, as_array
 import parser as P
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
-WORDS = IGNORE_BASE | 31 << 8     # lookup flag: skip all but the symbols of the line breaker
+WORDS = IGNORE_BASE | IGNORE_LIGATURES | 31 << 8     # lookup flag: skip all but the symbols of the line breaker
+TYPED = 2 << 8              # skip symbols and joiners
 EM = 500                    # 64 em panels have to fit in int16
 UNIT = 9.6                  # wrap resolution, units per em. Rounding Geist and Geist Mono to it nearly cancels out
 MIN_MEAS, MAX_MEAS = 12, 64
@@ -41,8 +43,8 @@ FAMILY = "Geist Markdown"
 
 SOURCES = {"R": ("Geist", 400), "B": ("Geist", 600), "I": ("Geist-Italic", 400), "BI": ("Geist-Italic", 600),
            "H": ("Geist", 680), "M": ("GeistMono", 400)}
-# Browsers give emoji a run of their own, so app/flat.js puts other symbols in their place.
-DRAWN = re.search(r"drawn = \[\.\.\.'(.+)'\]", open(f"{HERE}/../app/flat.js").read())[1]
+# Browsers give emoji a run of their own, so package/flat.js puts other symbols in their place.
+DRAWN = re.search(r"drawn = \[\.\.\.'(.+)'\]", open(f"{HERE}/../package/flat.js").read())[1]
 EMOJI_COLORS = {"added": "\u2705\u2714\u2611\U0001f7e2", "removed": "\u274c\u2716\u2757\u26d4\u2764\U0001f6ab\U0001f6d1\U0001f534\U0001f6a8",
                 "warn": "\u26a0\u2b50\u26a1\U0001f7e1", "link": "\U0001f535\u2139"}
 stand_in = lambda ch: 0x1FB3C + DRAWN.index(ch)
@@ -93,6 +95,8 @@ set table then true union unique update using values view when where with""",
     "css": """charset container extend forward import important include keyframes layer media mixin property supports use""",
 }
 
+# What text is like. It decides which cases the lookups are fast at, not what they do.
+SAMPLE = open(f"{HERE}/sources/sample.md").read()
 # letters per thousand characters of running text
 ENGLISH = dict(zip(" etaoinshrdlcumwfgypbvk.,", (170, 102, 75, 65, 62, 57, 57, 53, 50, 49, 34, 33, 23, 23, 20, 19, 18, 16, 16, 15, 12, 8, 6, 9, 9)))
 
@@ -237,25 +241,22 @@ def build(line, path):
     # ---- glyphs
     name = {}               # (mode, face, codepoint) -> glyph
     cmap = {}
-    for u in chars:
-        name["l", "R", u] = cmap[u] = F.add("c%04x" % u, outline(src["R"][u][0], 1, False) if line else empty(), em(src["R"][u][1]), mark=False)
+    for u in chars if line else ():
+        name["l", "R", u] = cmap[u] = F.add("c%04x" % u, outline(src["R"][u][0], 1, False), em(src["R"][u][1]), mark=False)
     cmap[0x0A] = cmap[0x240A] = cmap[0x2028] = F.add("newline", empty(), 0, mark=False)
     # WebKit measures between line break opportunities. These let a page remove them all:
     cmap[0x202F] = F.add("joiner", empty())     # no-break, drawn as nothing
-    cmap[0x2011], cmap[0x2502] = cmap[0x2D], cmap[0x7C]
-    # WebKit gives every glyph that came from a space, deleted ones included, the advance of the
-    # mapped space. Two glyphs come from each space, so map one of half the width.
-    F.adv[cmap[0x20]] = F.adv[cmap[0xA0]] = em(src["R"][0x20][1] / 2)
-    for u in (0x20, 0xA0):
-        name["l", "R", u] = F.add("l.R.%04x" % u, empty(), em(src["R"][0x20][1]), mark=False)
+    if line:
+        # WebKit gives every glyph that came from a space, deleted ones included, the advance of the
+        # mapped space. Two glyphs come from each space, so map one of half the width.
+        F.adv[cmap[0x20]] = F.adv[cmap[0xA0]] = em(src["R"][0x20][1] / 2)
+        for u in (0x20, 0xA0):
+            name["l", "R", u] = F.add("l.R.%04x" % u, empty(), em(src["R"][0x20][1]), mark=False)
     stored = {("R", u): (cmap[u], 1, False) for u in chars} if line else {}      # (source, codepoint) -> glyph, size, turned
-    for u, (rec, w) in emoji.items():
-        cmap[u] = F.add("c%04x" % u, outline(rec, 1, False) if line else empty(), em(w), mark=False)
-        if line:
-            stored["E", u] = cmap[u], 1, False
-    cmap[0xF7F0], cmap[0xF7F1] = cmap[0x2013], cmap[0x2014]     # WebKit measures up to a dash, even with a joiner
+    for u, (rec, w) in emoji.items() if line else ():
+        cmap[u] = F.add("c%04x" % u, outline(rec, 1, False), em(w), mark=False)
+        stored["E", u] = cmap[u], 1, False
     cmap[ord(P.END)] = F.add("caret", empty(), 0, mark=False)
-    typed = [cmap[u] for u in [*chars, *emoji]] + ["newline", "caret"]
     width = {"joiner": 0}   # drawn width of document glyphs
 
     def helper(key, polys, turn):
@@ -318,6 +319,13 @@ def build(line, path):
                     width[n] = em(w * scale)
                 if chip or u in tint:
                     F.colr[n] = back + [(F.add(n + ".0", draw(n + ".0", "E", scale, u, turn), 0, mark=turn), tint.get(u, FG))]
+
+    # Plain text is the most common, so without line mode the characters are mapped to its glyphs, and no lookup has to draw it.
+    if not line:
+        cmap.update({u: name["d", "R", u] for u in [*chars, *emoji]})
+    cmap[0x2011], cmap[0x2502] = cmap[0x2D], cmap[0x7C]
+    # WebKit measures up to a dash, even with a joiner, so package/flat.js writes others. The private ones are from before.
+    cmap[0x2504], cmap[0x2501] = cmap[0xF7F0], cmap[0xF7F1] = cmap[0x2013], cmap[0x2014]
 
     # A color glyph and its layers. The first layer has a copy under the glyph's own name, for its size.
     def paint(n, layers, turn, adv=0):
@@ -411,120 +419,149 @@ def build(line, path):
     lp.update(Q="l.Q", HR="l.HR", TS="l.HR", FO="l.HR")
 
     # ---- parsing
+    # ---- parsing
     # the language of a fence, read before anything else so that the letters are still adjacent
     raw = lambda text: [[cmap[ord(c)], cmap[ord(c.upper())]] for c in text]
     tick, alnum = [cmap[0x60]], [cmap[u] for u in range(0x80) if chr(u).isalnum() or u == 0x5F]
     mark = {}
     for rules in dict.fromkeys(P.LANGUAGES.values()):
         F.add("fence." + rules, empty(), mark=False)
-        mark[rules] = C.single({cmap[0x60]: "fence." + rules}, flag=IGNORE_MARKS)
-    tables = [C.rule([tick, tick], [tick], raw(lang) + tail, action) for lang, rules in sorted(P.LANGUAGES.items(), key=lambda item: -len(item[0]))
+        mark[rules] = C.single({cmap[0x60]: "fence." + rules}, flag=TYPED)
+    tables = [C.rule([], [tick], raw(lang) + tail, action) for lang, rules in sorted(P.LANGUAGES.items(), key=lambda item: -len(item[0]))
               for tail, action in (([alnum], []), ([], [(0, mark[rules])]))]
-    language = C.lookup(6, tables, flag=IGNORE_MARKS, name="language")
+    named = C.lookup(6, tables, flag=TYPED)
+    language = C.lookup(6, [C.rule([tick, tick], [tick], [alnum], [(0, named)])], flag=TYPED, name="language")
     F.add("gone", empty())
-    expand = {cmap[u]: [C.g(P.classify(chr(u))), cmap[u]] for u in [*chars, *emoji]}
-    expand["caret"] = [C.g("end"), "caret"]
-    expand["newline"] = [C.g("nl"), "newline"]
-    expand.update({"fence." + rules: [C.g("`" + rules), cmap[0x60]] for rules in mark})
-    # WebKit moves the rest of its buffer for every insertion, so make one for two characters: a b -> A a B b.
-    # Not from a space: the state after it would be a glyph that came from the space, and WebKit overrides the advance of those.
+    F.add("end", empty())
     F.add("hole", empty())
-    classes = {}
-    for g, (state, _) in expand.items():
-        if not g.startswith("fence."):      # these change as well, so they cannot be second
-            classes.setdefault(state, []).append(g)
-    classes = dict(sorted(classes.items(), key=lambda item: item[0] not in C.gs(("a", "sp"))))     # tried in order, so letters and spaces first
-    one, two = C.multiple(expand, flag=0), C.multiple({cmap[u]: [*expand[cmap[u]], "hole"] for u in range(0x21, 0x7F)}, flag=0)
-    pairs = [([i], [(0, two), (2, C.single({"hole": state}, flag=0))]) for i, state in enumerate(classes, 1)]
-    head = [C.lookup(6, [C.one_then([cmap[u] for u in range(0x21, 0x7F)], classes.values(), pairs), C.rule([], [expand], [], [(0, one)])], flag=0, name="expand")]
-    alphabet = list(P.ALPHABET)
-    every = C.gs(alphabet)
+    kind = {cmap[u]: P.classify(chr(u)) for u in [*chars, *emoji]}
+    kind.update({"newline": "nl", "caret": "end"}, **{"fence." + rules: "`" + rules for rules in mark})
+    expand = {g: [C.g(k), cmap[0x60] if g.startswith("fence.") else g] for g, k in kind.items()}
 
-    def first(sym):         # give the run a line start if it has none
-        act = C.multiple({C.g(a): [C.g(sym), C.g(a)] for a in alphabet})
-        return C.lookup(6, [C.rule([{*every, C.g(sym)}], [every], [], []), C.rule([], [[C.g("nl")]], [], []),
-                            C.rule([], [every], [], [(0, act)])], name="first")
-    first_line, first_doc = first("nl"), first(P.CONT)
-    alphabet.append(P.CONT)
-    shared = []
-    for pname, how, q, step in P.PASSES:
-        if how == "lines":
-            ids, outs = C.transducer("forward", pname, [("nl", t) for t in P.LINE_TYPES] + [P.CONT], q, step, only=True)
-            outs = [o for o in outs if o != P.CONT]
-            alphabet = [a for a in alphabet if a[0] != "nl"] + outs
-        else:
-            ids, alphabet = C.transducer(how, pname, alphabet, q, step)
+    if line:
+        # WebKit moves the rest of its buffer for every insertion, so make one for two characters: a b -> A a B b.
+        # Not from a space: the state after it would be a glyph that came from the space, and WebKit overrides the advance of those.
+        classes = {}
+        for g, (state, _) in expand.items():
+            if not g.startswith("fence."):      # these change as well, so they cannot be second
+                classes.setdefault(state, []).append(g)
+        classes = dict(sorted(classes.items(), key=lambda item: item[0] not in C.gs(("a", "sp"))))     # tried in order, so letters and spaces first
+        one, two = C.multiple(expand, flag=0), C.multiple({cmap[u]: [*expand[cmap[u]], "hole"] for u in range(0x21, 0x7F)}, flag=0)
+        pairs = [([i], [(0, two), (2, C.single({"hole": state}, flag=0))]) for i, state in enumerate(classes, 1)]
+        every = C.gs(P.ALPHABET)
+        act = C.multiple({g: [C.g("nl"), g] for g in every})
+        line_mode = [C.lookup(6, [C.one_then([cmap[u] for u in range(0x21, 0x7F)], classes.values(), pairs), C.rule([], [expand], [], [(0, one)])], flag=0, name="expand"),
+                     C.lookup(6, [C.rule([every], [every], [], []), C.rule([], [[C.g("nl")]], [], []), C.rule([], [every], [], [(0, act)])], name="first")]
+    doc = [language] + words_and_signs(C, expand, {ch: cmap[ord(ch)] for ch in LETTERS + "0123456789\\[]"})
+
+    # Every pass takes the glyphs of the one before as they are, whatever state they still hold.
+    alphabet, shared = {a: [C.g(a)] for a in [*P.ALPHABET, P.CONT, SPACE_WORD, WORD_2, NUMBER_2]}, []
+    meanings = {doc[-1]: {g: meaning(a) for a, (g,) in alphabet.items()}}       # for the inspector, what glyphs stand for after a lookup
+    row = P.symbols(SAMPLE)
+    row = [SPACE_WORD if t[0][:1] == " " < t[0][1:2] else row[t.start()] for t in re.finditer(r" ?[A-Za-z][A-Za-z0-9]*|[0-9]+|.", SAMPLE, re.S)]
+    for pname, how, q, step in together(P.PASSES, {"line_type": "pairs", "flank": "span", "emphasis_ok": "follow"}):
+        step = in_turn(step, how == "reverse")
+        among = {a: gs for a, gs in alphabet.items() if how != "lines" or a[0] in ("nl", "ln")}
+        seen, places = Counter(), [i for i, x in enumerate(row) if x in among]
+        state = q
+        for i in reversed(places) if how == "reverse" else places:
+            seen[state, row[i]] += 1
+            state, row[i] = step(state, row[i])
+        ids, after, stands = C.transducer(how, pname, among, q, step, seen)
+        alphabet = {a: gs for a, gs in alphabet.items() if a not in among}
+        for a, gs in after.items():
+            alphabet.setdefault(a, []).extend(gs)
+        meanings[ids[-1]] = {g: meaning(out, state, how == "reverse") for g, (state, out) in stands.items()}
         shared += ids
+        if pname in ("blocks", "prefix", "flank", "emphasis", "emphasis_ok"):
+            ids, alphabet = C.strip(alphabet)
+            shared.append(ids)
+        if pname == "blocks":       # from here on, a line feed inside a paragraph is a space
+            soft = [g for a, gs in alphabet.items() if a[0] == "soft" for g in gs]
+            doc.append(C.lookup(6, [C.rule([], [soft, ["newline"]], [], [(1, C.single({"newline": cmap[0x20]}, flag=0))])], flag=0))
     lines = [a for a in alphabet if a[0] == "ln"]
+    marks = [a for a in alphabet if a[0] == "mk"]
     styled = [a for a in alphabet if a[0] in ("v", "tv", "sp")]
+    of = lambda symbols: [g for a in symbols for g in alphabet[a]]
 
     # ---- symbol + character -> drawn glyph
-    def face_lookup(mode):
-        rules = []
-        for f in dict.fromkeys(a[-1] for a in styled):
-            if mode == "l" and f[0] == "K":
-                continue
-            m = {}
-            look = {"TH": "R" if mode == "l" else f, "Kx": "Kw"}.get(f, f)
-            if look in FACES:
-                m = {cmap[u]: name[mode, look, u] for u in [*chars, *emoji] if (mode, look, u) in name}
-                if (mode, look, 0x20) in name:
-                    m["newline"] = m["caret"] = name[mode, look, 0x20]
-                if f == "Kx":
-                    m[cmap[0x28]] = "d.Kx.0028"
-            else:
-                m = dict.fromkeys(typed, f"{mode}.{'CU' if f == 'Ku' else f}")
-            act = C.single(m, flag=0)
-            rules.append((C.gs(a for a in styled if a[-1] == f), act))
-        if mode == "d":
-            act = C.single({t: "d.tab" for t in typed}, flag=0)
-            rules.append(([C.g("tab")], act))
-        act = C.single({t: "gone" for t in typed}, flag=0)
-        hide = [C.g(a) for a in alphabet if a in ("h", "pipe") or a[0] == "ln" or a[0] == "mk" and mode == "d"]
-        if mode == "l":
-            for a in alphabet:
-                if a[0] == "mk":
-                    act2 = C.single({t: lp.get(a[1], "gone") for t in typed}, flag=0)
-                    rules.append(([C.g(a)], act2))
-            hide.remove(C.g("pipe"))
-            bar = C.single({t: "l.pipe" for t in typed}, flag=0)
-            rules.append(([C.g("pipe")], bar))
-            space = C.single({t: name["l", "R", 0x20] for t in typed}, flag=0)
-            rules.append(([C.g("tab")], space))
-        rules.append((hide, act))
-        return C.lookup(6, [C.after(typed, rules)], flag=0, name="face." + mode)
+    def drawn(mode, f, typed):
+        """What the characters become in a face. typed is {codepoint: glyph}."""
+        look = {"TH": "R" if mode == "l" else f, "Kx": "Kw"}.get(f, f)
+        every = [*typed.values(), "newline", "caret"]
+        if look not in FACES:
+            return dict.fromkeys(every, look if look in F.glyphs else f"{mode}.{'CU' if f == 'Ku' else f}")
+        m = {g: name[mode, look, u] for u, g in typed.items() if (mode, look, u) in name}
+        if (mode, look, 0x20) in name:
+            m["newline"] = m["caret"] = name[mode, look, 0x20]
+        if f == "Kx":
+            m[typed[0x28]] = "d.Kx.0028"
+        return m
 
     # ---- line mode
     if line:
-        line_mode = head + [first_line] + shared + [face_lookup("l")]
-        line_mode.append(C.multiple({C.g(a): [lp[a[1]]] if a[1] in lp and a[1][:2] not in ("UL", "TU", "TD") else [] for a in lines}, name="line.prefix"))
-        rest = {C.g(a): [] for a in alphabet if a[0] != "ln"}
-        rest["gone"] = []
-        line_mode.append(C.multiple(rest, name="line.clean", flag=0))
+        typed = {u: cmap[u] for u in [*chars, *emoji]}
+        look = {**{a: a[-1] for a in styled if a[-1][0] != "K"}, **dict.fromkeys([*lines, "h"], "gone"), **{a: lp.get(a[1], "gone") for a in marks},
+                "pipe": "l.pipe", "tab": name["l", "R", 0x20]}
+        rules = [(of(a for a in look if look[a] == f), C.single(drawn("l", f, typed), flag=0)) for f in dict.fromkeys(look.values())]
+        line_mode += shared + [C.lookup(6, [C.after([*typed.values(), "newline", "caret"], rules)], flag=0, name="face.l")]
+        line_mode.append(C.multiple({g: [lp[a[1]]] if a[1] in lp and a[1][:2] not in ("UL", "TU", "TD") else [] for a in lines for g in alphabet[a]}, name="line.prefix"))
+        line_mode.append(C.multiple({g: [] for g in ["gone", *of(a for a in alphabet if a[0] != "ln")]}, name="line.clean", flag=0))
 
     # ---- document mode
-    doc = [language] + head + [first_doc] + shared + [face_lookup("d")]
-    code = 2 << 8           # only drawn glyphs are visible to these lookups
+    doc += shared
+    typed = {u: name["d", "R", u] for u in [*chars, *emoji]}
+    if line:
+        doc.append(C.single({cmap[u]: g for u, g in typed.items()}, flag=0, name="turn"))
+    # The characters are plain text already. The first one after any other symbol, and the letters and digits after that, change here.
+    look = {**{a: a[-1] for a in styled}, **dict.fromkeys(["h", "pipe", *marks], "gone"), "tab": "d.tab"}
+    becomes = {f: drawn("d", f, typed) for f in dict.fromkeys(look.values())}
+    groups, acts = {}, {f: C.single(m, flag=0) for f, m in becomes.items() if f != "R"}
+    for a in alphabet:
+        faces = tuple(look.get(x) for x in parts(a))
+        if None not in faces and set(faces) != {"R"}:
+            groups.setdefault((faces[0], faces[-1]), []).extend(alphabet[a])
+    # A symbol and a single sign become one glyph, without a rule in between. The shaper tries the signs in order.
+    signs = sorted((c for c in " \u00a0!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"), key=lambda c: -SAMPLE.count(c.replace("\u00a0", " ")))
+    doc.append(C.ligatures({(g, typed[ord(c)]): becomes[f][typed[ord(c)]] for a, f in look.items() if f[0] == "K" or a == "h"
+                            for g in alphabet[a] for c in signs if typed[ord(c)] in becomes[f]}, flag=0))
+    every, step = [*typed.values(), "caret"], 8
+
+    def runs(first, faces):
+        """Rules for a glyph and a run of characters after it. A run of more than `step` goes on from its last glyph."""
+        draw = lambda one, rest, k: [(i, acts[f]) for i, f in enumerate([one] + [rest] * (k - 1), 1) if f != "R"]
+        return [C.chain([], [every, *first], [every], {c: [([], [1] * k, [0], draw(*fs, k)) for k in range(1, step + 1)] + [([], [1] * step, [], draw(*fs, step) + [(step, more)])]
+                                                       for c, fs in enumerate(faces, 2)})]
+    ends = {f: sorted({becomes[f].get(typed[ord(ch)]) for ch in IDENT[:-1]} - {None}) for f in acts}
+    more = len(C.lookups)       # it calls itself
+    C.lookup(6, runs(list(ends.values()), [(f, f) for f in ends]), flag=0)
+    doc.append(C.lookup(6, runs(list(groups.values()), list(groups)), flag=0, name="face.d"))
+
+    code = IGNORE_BASE | IGNORE_LIGATURES | 2 << 8       # only drawn glyphs are visible to these lookups
     K = lambda f, s: [name["d", f, ord(ch)] for ch in s]
     word = K("Kw", IDENT + "$.") + K("Kn", "0123456789")
     act = C.single(dict(zip(K("Kw", LETTERS), K("Kk", LETTERS))), flag=0)
-    # symbols stay visible here, because they know the language
-    symbols = {rules: [C.g(a) for a in styled if a[0] == "v" and a[1] == rules] for rules in KEYWORDS}
-    every = [g for gs in symbols.values() for g in gs]
-    tables = [C.rule([every, word], [K("Kw", LETTERS)], [], [])]
-    for rules, words in KEYWORDS.items():       # each letter is a class, so that a word is a row of numbers
+    signs = of(a for a in alphabet if parts(a)[0][0] == "v" and parts(a)[0][1] in KEYWORDS)
+    seen = signs + [n for (mode, f, _), n in name.items() if mode == "d" and f[0] == "K"] + ["d.CU"] + of(lines)       # not a joiner
+    begin, space, find, whole = [], K("Kw", " \u00a0"), {}, {}
+    for n in {len(kw) for words in KEYWORDS.values() for kw in words.split()}:      # but not a part of a longer word
+        rest, color = [1] * (n - 1), [(i, act) for i in range(n)]
+        whole[n] = C.lookup(6, [C.chain([], [K("Kw", LETTERS)], [word, signs], {1: [([], rest, [1], []), ([], rest, [2, 1], []), ([], rest, [], color)]})], only=seen)
+    for c, (rules, words) in enumerate(KEYWORDS.items(), 1):       # each letter is a class, so that a word is a row of numbers
         sets, spelling = {}, [K("Kw", {c, c.upper()} if rules == "sql" and c.islower() else c if rules != "sql" else "") for c in LETTERS]
         for kw in sorted(words.split(), key=len, reverse=True):
-            if rules == "sql":
-                kw = kw.lower()
-            rest = [n for c in kw[1:] for n in (len(LETTERS) + 1, LETTERS.index(c) + 1)]      # the symbol of a letter comes before it
-            sets.setdefault(LETTERS.index(kw[0]) + 1, []).extend([([1], rest, [1, 2], []), ([1], rest, [], [(2 * i, act) for i in range(len(kw))])])
-        tables.append(C.chain([symbols[rules]], [*spelling, every], [every, word], sets))
-    drawn = [n for (mode, face, _), n in name.items() if mode == "d" and face in ("Kw", "Kn", "Kk")]
-    doc.append(C.lookup(6, tables, only=every + drawn + C.gs(lines), name="keyword"))
+            assert len(kw) <= 16
+            first, *rest = [LETTERS.index(ch) + 1 for ch in (kw.lower() if rules == "sql" else kw)]
+            sets.setdefault(first, []).append(([], rest, [], [(0, whole[len(kw)])]))
+        kw = "v", rules, "Kw"
+        begin += [alphabet[kw], alphabet["both", kw, kw]]
+        find[c] = C.lookup(6, [C.chain([], spelling, [], sets)], only=seen)
+    n = len(begin) + 1
+    doc.append(C.lookup(6, [C.chain([word, ["joiner"]], [*begin, K("Kw", LETTERS), space], [], {
+        **{2 * c - 1: [([1], [n], [], []), ([2, 1], [n], [], []), ([], [n], [], [(1, lk)])] for c, lk in find.items()}, **{2 * c: [([], [n + 1, n], [], [(2, lk)]), ([], [n], [], [(1, lk)])] for c, lk in find.items()}})], flag=0, name="keyword"))
     doc.append(C.lookup(8, [C.rev_rule(K("Kw", "(") + K("Kf", IDENT), dict(zip(K("Kw", IDENT), K("Kf", IDENT))))], flag=code, name="function"))
 
-    # measure: symbol -> width of the character after it
+    # measure: the symbols of a word -> the widths of its characters
     # Rounding errors add up along a line, so pick each face's threshold to cancel them on English text.
     nudge = {}
     for f in FACES:
@@ -536,48 +573,69 @@ def build(line, path):
     def units(n):
         return min(20, round(width[n] * UNIT / EM + nudge.get(n.split(".")[1] if n[:2] == "d." else "", 0)))
     by_width = {}
-    for n in width:
+    for n in dict.fromkeys(n for (mode, f, _), n in name.items() if mode == "d" and f[0] != "K"):
         by_width.setdefault(0 if n.startswith("d.OM.") else units(n), []).append(n)
-    wraps = ["P", "H1", "H2", "H3", "H4", "Q", "L0", "L1", "L2", "X"]
-    wk = lambda k: k if k in wraps else "X"
-    room, widest = round(MAX_MEAS * UNIT), max(max(by_width), 4)
-    part = 4 * widest       # more than any three letters
+    for n in {f"d.{f}" for f in P.EDGES.values()}:
+        by_width.setdefault(units(n), []).append(n)
+    wraps = ["P", "H1", "H2", "H3", "H4", "Q", "L0", "L1", "L2"]
+    room, widest = round(MAX_MEAS * UNIT), max(by_width)
+    part = 3 * widest + 1   # more than any three letters
     # The order of these glyphs makes "plus x" and "minus k" constant glyph distances, which take a few bytes each.
     WORD = [C.g(("W", w)) for w in range(room + part)]                      # a word, or part of one, and its width
     S = [C.g(("S", r)) for r in range(room, -room - part - 3, -1)]          # units left on this line, less than 0 if a word is too long
-    T = [C.g(("T", r)) for r in range(room + 1)]                            # units on a new line
     SP = [C.g(("SP", k)) for k in wraps]
-    TW = [("TW", w) for w in sorted(by_width)]
-    C.gs(TW)
+    T = [C.g(("T", r)) for r in range(room + 1)]                            # units on a new line
     left = lambda r: S[room - r]
 
-    # Code does not wrap, so its characters are not measured. Characters of code spans all have one width,
-    # except emoji, which get the rest of theirs in a glyph of their own.
-    v, tv = (C.gs(a for a in styled if a[0] == kind and a[-1][0] != "K") for kind in ("v", "tv"))
-    same = {"C": units(name["d", "C", 97]), "OM": 0, **{f: units("d." + f) for f in P.EDGES.values()}}
-    fixed = {C.g(a): WORD[same[a[-1]]] for a in styled if a[0] == "v" and a[-1] in same}
-    doc.append(C.single(fixed, flag=0, name="measure"))
-    # The shaper tries widths in order, so the most common come first.
+    # Every word gets a glyph after it for its width. A space becomes a place to break: what kind of line it is in, and the room on the next one
+    flows = {k: P.wrap_kind(k) for _, k, *_ in lines if k not in ("K", "FO", "FC", "HR", "BL", "TH", "TR", "TS")}
+    wide = {}
+    def breaks(a):
+        if a[0] != "sp":
+            return []
+        extra = units(name["d", a[2], 0x20]) - 2        # wide spaces of headings
+        wide.setdefault(a[1], set()).add(extra > 0)
+        return [WORD[max(0, extra)], C.g(("SP", a[1])), C.g(("T", a[1]))]
+    # A character looks for that glyph from where it is, so text without a space would take quadratic time, and HarfBuzz would
+    # give up on it. After this many symbols, each for a character or more, only that a word or a cell is long still counts.
+    # So from there on, every 32nd symbol gets such a glyph too.
+    solid = of(a for a in alphabet if a[0] != "sp" and all(x[0] in ("v", "tv") and x[-1][0] != "K" and x[-1] != "CU" for x in parts(a)))
+    enough = max(WORD_CAP, CELL_CAP) // min(w for w in by_width if w) + 1
+    F.add("hold", empty())
+    doc.append(C.lookup(6, [C.chain([solid], [solid], [], {1: [([1] * (enough - 31), [1] * 31, [], [(31, C.single(dict.fromkeys(solid, "hold"), flag=0))])]})], name="hold"))
+    m = {"gone": [], "newline": [], "end": [WORD[0]], "hold": [WORD[0]]}
+    for a in alphabet:
+        if a[0] == "ln":
+            if a[1] not in ("K", "FC"):     # nothing is measured before those
+                after = ["gone"] if a[1] == "TS" else [C.g(("S", flows[a[1]]))] if a[1] in flows else []
+                m.update(dict.fromkeys(alphabet[a], [WORD[0], C.g(a), *after]))
+        elif a == "pipe":               # columns() needs a glyph after these, to end the columns of a table
+            m.update(dict.fromkeys(alphabet[a], [WORD[0], C.g("pipe"), "gone"]))
+        else:
+            m.update(dict.fromkeys(alphabet[a], [g for one in parts(a) for g in breaks(one)]))
+    C.lines.update(C.g(a) for a in lines)
+    doc.append(C.multiple(m, flag=0, name="spaces"))
+    meanings[doc[-1]] = {g: meaning(a) for a in [*lines, "pipe"] for g in [*alphabet[a], C.g(a)]}
+    own = {a: [C.g(a), *(g for g in alphabet[a] if g not in m and g != C.g(a))] for a in lines}      # the line starts left now
+
+    # Every two characters add their widths to the next of those glyphs, which the nested lookup sees through its flag.
+    # The shaper tries widths in order, so the most common come first. Code does not wrap, so it is not measured.
     often = {w: sum(n for ch, n in ENGLISH.items() if name["d", "R", ord(ch)] in gl) for w, gl in by_width.items()}
     sizes = sorted(by_width, key=lambda w: -often[w])
-    acts = [C.single({**{g: WORD[w] for g in v}, **{g: C.g(("TW", w)) for g in tv}}, flag=0) for w in sizes]
-    doc.append(C.lookup(6, [C.by_class([[g for g in v if g not in fixed] + tv], [([1], [i], [(0, act)]) for i, act in enumerate(acts, 1)],
-                                       [by_width[w] for w in sizes])], flag=0, name="measure"))
-    wide = {name["d", "C", u] for u in emoji}
-    doc.append(C.multiple({n: [WORD[units(n) - same["C"]], n] for n in sorted(wide)}, flag=0, name="measure"))
-
-    # a space becomes a place to break: what kind of line it is in, and the room on the next one
-    m = {C.g(a): [] for a in alphabet if a[0] not in ("ln", "sp", "tv", "v") and a != "pipe"}
-    m.update({C.g(a): [] for a in styled if a[0] == "v" and a[-1][0] == "K"})
-    m["gone"] = []
-    for a in styled:
-        if a[0] == "sp":
-            extra = units(name["d", a[2], 0x20]) - 2        # wide spaces of headings
-            m[C.g(a)] = ([WORD[extra]] if extra > 0 else []) + [C.g(("SP", wk(a[1]))), C.g(("T", wk(a[1])))]
-    for a in lines:
-        m[C.g(a)] = [C.g(a), C.g(("S", wk(P.wrap_kind(a[1]))))] + ["gone"] * (a[1] == "TS")
-    m[C.g("pipe")] = [C.g("pipe"), "gone"]      # columns() needs a glyph after these, to end the columns of a table
-    doc.append(C.multiple(m, flag=0, name="spaces"))
+    spaces = [name["d", f, u] for f in FACES for u in (0x20, 0xA0) if ("d", f, u) in name]
+    chars = [[n for n in by_width[w] if n[:4] != "d.OM"] for w in sizes]
+    inked = [n for gl in chars for n in gl]
+    add = {w: C.lookup(6, [C.rule([], [inked, WORD], [], [(1, C.single({WORD[x]: WORD[x + w] for x in range(room + part - w)}, flag=WORDS))])], flag=WORDS)
+           for w in range(1, part)}
+    put = lambda i, w: [(i, add[w])] if w else []
+    sets, common = {}, [*enumerate(sizes[:9], 1)]       # the others are added one by one
+    for i, x in enumerate(sizes, 1):
+        sets[i] = [([], [], [0], put(0, x)), *(([], [j], [], put(0, x + y)) for j, y in common * ((i, x) in common)), ([], [], [], put(0, x))]
+    for c, k in enumerate(wraps, len(sizes) + 1):       # the space at a place to break has no width
+        for j in dict.fromkeys(sizes.index(units(name["d", a[2], 0x20])) + 1 for a in styled if a[:2] == ("sp", k)):
+            sets.setdefault(c, []).extend([*(([], [j, i], [], put(2, w)) for i, w in common), ([], [j], [], [])])
+    chars += [[C.g(("T", k))] for k in wraps]
+    doc.append(C.lookup(6, [C.chain([], chars, chars, sets)], flag=0, name="measure"))
 
     # MEAS enters here: one variant of this lookup per measure
     seeds = {}              # less a margin for the rounding error of a full line
@@ -587,60 +645,52 @@ def build(line, path):
     seed_at = len(doc)
     doc.append(seeds[MIN_MEAS])
 
-    # One glyph for each word. First join two letters, or three if their widths are common.
-    common, letter = sizes[:6], range(widest + 1)
-    joined = [(x, y, z) for x in common for y in common for z in common] + [(x, y) for x in letter for y in letter]
-    doc.append(C.ligatures({tuple(WORD[w] for w in ws): WORD[sum(ws)] for ws in joined}, flag=WORDS, name="word"))
-    # Then add the parts, left to right. The outer rule covers one glyph, and its nested rule rewrites the next one, which the
-    # outer rule meets next. So the sum so far is always the first glyph, and its class finds the rule without a search.
-    used = C.single({g: C.g("used") for g in WORD}, flag=WORDS)
-    add = []
-    for x in range(room):
-        plus = C.single({WORD[y]: WORD[x + y] for y in range(part)}, flag=WORDS)
-        add.append(C.lookup(6, [C.rule([], [WORD[x:x + 1], WORD], [], [(0, used), (1, plus)])], flag=WORDS))
-    doc.append(C.lookup(6, [C.by_class([[g] for g in WORD[:room]], [([x], [1], [(0, lk)]) for x, lk in enumerate(add, 1)], [WORD])], flag=WORDS, name="word"))
-
-    # wrap, left to right, with the same trick: S_r = r units left on this line. A space takes 2.
+    # wrap, left to right: S_r = r units left on this line. A space takes 2. The outer rule covers one glyph, and its nested rule
+    # rewrites the next one, which the outer rule meets next. The class of the first glyph finds the rule without a search.
     minus = [C.single({g: left(r - k) for k, g in enumerate(WORD)}, flag=WORDS) for r in range(room + 1)]
     brk = C.single({C.g(("SP", k)): C.g(("NLW", k)) for k in wraps}, flag=WORDS)
     start = C.single({t: left(r) for r, t in enumerate(T)}, flag=WORDS)
-    no_word = C.single({t: WORD[0] for t in T}, flag=WORDS)
     # a word that did not fit is still a word here: break, and the outer rule goes on from the new line
     late = C.lookup(6, [C.rule([], [SP, T, WORD], [], [(0, brk), (1, start)])], flag=WORDS)
-    sp, t, w = room + 2, room + 3, room + 4     # classes. Before them comes r + 1 for S_r
-    rules = []
+    # After a space always come its T and the width of a word, so class 0 will do for both.
+    sp, sets = room + 2, {}         # classes. Before it comes r + 1 for S_r
     for r in range(room + 1):
         if r < 2:
-            rules.append(([r + 1, sp, t], [], [(1, brk), (2, start)]))
+            sets[r + 1] = [([], [sp, 0], [], [(1, brk), (2, start)])]
         else:               # words over WORD_CAP do not break if there is room for WORD_CAP
             far = r >= WORD_CAP + 2
             fits = minus[r - 2] if far else C.single({WORD[k]: left(r - 2 - k) for k in range(r - 1)}, flag=WORDS)
-            rules += [([r + 1, sp, t, w], [], [(3, fits)] + [(1, late)] * (not far)), ([r + 1, sp, t], [], [(2, no_word), (2, fits)])]
-        rules.append(([r + 1, w], [], [(1, minus[r])]))
-    step = C.lookup(6, [C.by_class([S[room:]] + [[left(r)] for r in range(1, room + 1)] + [SP, T, WORD], rules, heads=room + 1)], flag=WORDS)
+            sets[r + 1] = [([], [sp, 0, 0], [], [(3, fits)] + [(1, late)] * (not far))]
+        sets[r + 1].append(([], [0], [], [(1, minus[r])]))
+    step = C.lookup(6, [C.chain([], [S[room:]] + [[left(r)] for r in range(1, room + 1)] + [SP], [], sets)], flag=WORDS)
     doc.append(C.lookup(6, [C.rule([], [S], [], [(0, step)])], flag=WORDS, name="wrap"))
 
-    # Feed at the next word, not at the space: WebKit overrides the advance of spaces.
-    tables, NLW = [], [C.g(("NLW", k)) for k in wraps]
-    next_word = S + SP + [C.g("used")]
-    plain = C.single({g: C.g("used") for g in next_word})
-    for k in wraps:
-        lk = {"X": "P", "L0": "OL0", "L1": "OL1", "L2": "OL2"}.get(k, k)
+    # Feed at the character after the space, not at the space: WebKit overrides the advance of spaces.
+    # A space at the end of a line of the text has the start of the next line after it.
+    NLW, below = [C.g(("NLW", k)) for k in wraps], [g for gs in own.values() for g in gs]
+    before, sets, n = C.multiple({g: ["hole", g] for g in inked}, flag=0, rare=True), {}, len(wraps)
+    after, instead = C.multiple({g: [g, "hole"] for g in below}, flag=0), C.single(dict.fromkeys(S, "hole"), flag=0)
+    for c, k in enumerate(wraps, 1):
+        lk = {"L0": "OL0", "L1": "OL1", "L2": "OL2"}.get(k, k)
         extra = "d.wrap." + k
         F.add(extra, F.glyphs[line_glyph[lk]] if k == "Q" else empty(), 0)
         if k == "Q":
             F.colr[extra] = F.colr[line_glyph["Q"]]
-        ins = C.multiple({C.g("used"): [feed(LINE[lk][0]), extra]})
-        tables.append(C.rule([], [[C.g(("NLW", k))], S, next_word], [], [(2, plain), (2, ins)]))
+        fill = C.multiple({"hole": [feed(LINE[lk][0]), extra]}, flag=0)
+        # What follows the room on the new line and the space: a character, or another space, or the end of the line of the text.
+        # Of two breaks in a row only the last one counts, except in headings, where a space has a width.
+        sets[c] = [([], [n + 1, n + 2, *then], look, act) for then, look, act in (
+            ([n + 1, n + 5], [], [(4, after), (5, fill)]), ([n + 1, n + 4], [], [(3, instead), (3, fill)]), ([n + 1], [1], [(3, instead), (3, fill)] * (wide.get(k) == {True})),
+            ([n + 2], [], [(3, before), (3, fill)]), ([n + 3], [], [(3, before), (3, fill)]))]
         line_glyph["wrap." + k] = extra
         LINE["wrap." + k], up["wrap." + k] = LINE[lk], up[lk]
-    doc.append(C.lookup(6, tables, only=next_word + NLW, name="feed"))
+    doc.append(C.lookup(6, [C.chain([], [*([g] for g in NLW), S, spaces, [n for n in inked if n not in spaces], SP, below], [NLW], sets)],
+                        only=[*WORD, *S, *T, *SP, *NLW, *inked, *below], name="feed"))     # not a joiner
 
-    # the words are placed, so later passes need not walk over their state
-    doc.append(C.multiple({g: [] for g in WORD + S + T + SP + NLW + [C.g("used")]}, flag=0, name="placed"))
-
-    more, pipes = columns(C, lines, max(by_width))
+    more, pipes, spent = columns(C, *([g for a in lines if a[1] in kinds for g in own[a]] for kinds in (("TH", "TR"), ("TS",))), WORD)
     doc += more
+    # the words are placed, so later passes need not walk over their state
+    doc.append(C.multiple({g: [] for g in S + T + SP + NLW + spent + ["gone", C.g("used")]}, flag=0, name="placed"))
 
     # the pen returns to the start of the line because the line glyph is not attached to the tiles
     # Every measure starts with the same three tiles, or two and a half, and then repeats the middle one.
@@ -650,23 +700,21 @@ def build(line, path):
         for a in lines:
             _, kind, gap = a
             above = GAP.get(kind, .8) if gap == 2 else .15 * gap
-            m[C.g(a)] = [feed(LINE[kind][0] + above)] + (tiles(kind, M) if kind in fills else []) + [line_glyph[kind]]
+            m.update(dict.fromkeys(own[a], [feed(LINE[kind][0] + above)] + (tiles(kind, M) if kind in fills else []) + [line_glyph[kind]]))
         start.append(C.multiple(m))
     grow = {n: C.multiple({t: [t] * (n + 1) for t in middle}, flag=0) for n in (16, 8, 4, 2, 1)}
-    filled = [C.g(a) for a in lines if a[1] in fills]
-    plain = [C.g(a) for a in lines if a[1] not in fills]
+    filled = [g for a in lines if a[1] in fills for g in own[a]]
+    plain = [g for a in lines if a[1] not in fills for g in own[a]]
     rows = {M: C.lookup(5, [C.context([plain, filled], {1: [([], [(0, start[M % 2])])],
                 2: [([], [(0, start[M % 2])] + [(2, grow[n]) for n in grow if ((M + 1) // 2 - 3) & n])]})], name="lines") for M in seeds}
     rows_at = len(doc)
     doc.append(rows[MIN_MEAS])
-    clean = {g: [] for g in C.glyphs.values() if g not in pipes}
-    clean["gone"] = []
-    doc.append(C.multiple(clean, name="clean", flag=0))
 
+    # ---- assemble
     # ---- assemble
     for g in C.glyphs.values():
         F.add(g, empty())
-    order = glyph_order(F.glyphs, C.last)
+    order = glyph_order(F.glyphs, C.last, [] if line else [name["d", "R", ord(ch)] for ch in LETTERS])
     gid = {g: i for i, g in enumerate(order)}
     C.finish(gid.get)
     fb = FontBuilder(EM, isTTF=True)
@@ -716,15 +764,97 @@ def build(line, path):
     f["head"].xMin, f["head"].yMin, f["head"].xMax, f["head"].yMax = em(-4), em(-2), em(40), em(8)
     if line:                # the TTF keeps glyph names, for the test and the inspector
         f.save(f"{path}.ttf")
-        json.dump(C.names, open(f"{ROOT}/app/passes.json", "w"))
+        json.dump([{"lookup": i, "name": n, "symbols": {g[:g.index(":")]: xs for g, xs in meanings.get(i, {}).items()}} for i, n in enumerate(C.names) if n],
+                  open(f"{ROOT}/app/passes.json", "w"), separators=(",", ":"))
     f["post"].formatType, f.flavor = 3, "woff2"
     f.flavorData = woff2.WOFF2FlavorData(transformedTables={"glyf", "loca", "hmtx"})
     f.save(f"{path}.woff2")
     print(f"{os.path.basename(path)}: {len(order)} glyphs, {len(C.lookups)} lookups, {os.path.getsize(path + '.woff2') / 1e3:.0f} KB")
 
 
-def columns(C, lines, top):
+# A space and the word after it share a symbol, because most words come after a space. It stands for the two symbols in it.
+SPACE_WORD, WORD_2, NUMBER_2 = [("both", *pair) for pair in (("sp", "a"), ("a", "a"), ("d", "d"))]
+parts = lambda x: x[1:] if x[0] == "both" else (x,)
+
+
+def together(passes, pairs):
+    """Passes in the same direction can be one: its state is that of both."""
+    passes = {name: rest for name, *rest in passes}
+    for first, second in pairs.items():
+        (how, q1, one), (_, q2, two) = passes[first], passes.pop(second)
+
+        def step(q, x, one=one, two=two):
+            a, y = one(q[0], x)
+            b, z = two(q[1], y)
+            return (a, b), z
+        passes[first] = how, (q1, q2), step
+    return [(name, *rest) for name, rest in passes.items()]
+
+
+def meaning(x, state=None, reverse=False):
+    """[symbol, state after it] for each symbol in x. The state between the two of a pair is not in the glyph."""
+    xs = [[y, None] for y in parts(x)]
+    xs[0 if reverse else -1][1] = state
+    return xs
+
+
+def in_turn(step, reverse):
+    """A step of a pass that also takes a pair of symbols."""
+    def both(q, x):
+        if x[0] != "both":
+            return step(q, x)
+        out = []
+        for y in x[:0:-1] if reverse else x[1:]:
+            q, z = step(q, y)
+            out.append(z)
+        return q, ("both", *(out[::-1] if reverse else out))
+    return both
+
+
+def words_and_signs(C, expand, typed):
+    """Lookups that put a symbol before each word, each number and each other character. No pass tells the first letter of a
+    word from the next, so the font does not either. The character before a word brings the symbol for it, which leaves the
+    letters alone: that lookup never has to stop at them. expand is {character: [symbol, character]}, typed {ch: character}."""
+    word, number, more, space = map(C.g, ("a", "d", "more", SPACE_WORD))
+    letters, digits, x = [typed[ch] for ch in LETTERS], [typed[ch] for ch in "0123456789"], [typed["x"], typed["X"]]
+    signs = [g for g in expand if g not in letters and g not in digits]
+    spaces = [g for g in expand if expand[g][0] == C.g("sp")]
+
+    # A run that does not start with a line feed continues an earlier line. The last word needs a glyph after it, for its width.
+    # The other characters have one before and after them, and pass by 63.
+    every, end = list(expand), C.multiple({g: [g, "end"] for g in expand}, flag=0, rare=True)
+    start, starts = C.multiple({g: [C.g(P.CONT), g] for g in expand}, flag=0, rare=True), lambda s: C.multiple({g: [s, g] for g in [*letters, *digits]}, flag=0)
+    pass_by = C.chain([every], [every], [every], {1: [([1], [1] * n, [1], []) for n in (62, 6, 0)] + [([1], [], [], [(0, end)])]})
+    pass_by.most = 0,       # HarfBuzz remembers the classes of glyphs, except for the subtable of a lookup with the slowest class tables
+    first = C.lookup(6, [pass_by,
+                         C.chain([], [[g for g in signs if g != "newline"], letters, digits, ["newline"]], [letters, [*signs, *digits]], {
+                             1: [([], [], [1], [(0, start)]), ([], [], [2], [(0, start)]), ([], [], [], [(0, start), (1, end)])], 4: [([], [], [1], []), ([], [], [2], []), ([], [], [], [(0, end)])], 2: [([], [], [1] * 16, [(0, start), (1, starts(more))]), ([], [], [], [(0, start), (1, starts(word))])],
+                             3: [([], [], [], [(0, start), (1, starts(number))])]})], flag=TYPED, name="first")
+    # What follows, and the symbol for it. Later lookups match whole runs, so those have at most 16 letters and 8 digits.
+    follow = [([1] * 17, [more]), ([1], [word]), ([2], [number])]
+    sign = [(look, C.multiple({g: expand[g] + s for g in signs}, flag=0)) for look, s in [*follow, ([0], [])]]
+    then = [(look, C.multiple({g: [g] + s for g in [*letters, *digits, "joiner"]}, flag=0)) for look, s in follow]
+    long, short, count, alone = [([], look, [(0, act)]) for look, act in sign]
+    rules = [alone, long, short, count]
+    # An escape is for one character, so here the first of a word counts, and the next.
+    slash = lambda s: [(0, C.multiple({typed["\\"]: [*expand[typed["\\"]], C.g(s)]}, flag=0))]
+    escape = [([n], look, slash(s)) for n, one, two in ((3, "a", WORD_2), (4, "a", WORD_2), (2, "d", NUMBER_2))
+              for look, s in [*[([1] * 16, "more")] * (n > 2), ([1], two), ([2], two), ([0], one)]]
+    joined = [long, ([], [1], [(0, C.multiple({g: [space, g] for g in spaces}, flag=0))]), alone, count]
+    box = ([4], [0], [(0, C.multiple({typed["["]: [*expand[typed["["]], C.g("x")]}, flag=0))])
+    inputs = [[g for g in signs if g not in (typed["\\"], typed["["], *spaces)], digits, [g for g in letters if g not in x], x, [typed["\\"]], [typed["["]], ["joiner"], spaces]
+    sets = {1: rules, 2: [([], [1] * 17, [(0, then[0][1])]), ([], [1], [(0, then[1][1])]), ([], [2] * 8, [(0, then[2][1])])],
+            5: escape + rules, 6: [box, *rules], 7: [([], look, [(0, act)]) for look, act in then], 8: joined}
+    symbols = C.lookup(6, [C.chain([], inputs, [letters, digits], {c: [([], *rule) for rule in rs] for c, rs in sets.items()})], flag=0)
+
+    end = 0, C.single({more: word}, flag=0)
+    split = C.lookup(6, [C.chain([], [[more], letters], [letters], {1: [([], [2] * 16, [1] * n, [end, (16, then[i][1])]) for n, i in ((17, 0), (1, 1))] + [([], [], [], [end])]})], flag=0)
+    return [first, symbols, C.lookup(6, [C.rule([], [[more]], [], [(0, split)])], flag=0, name="expand")]
+
+
+def columns(C, rows, rules, WORD):
     """Lookups that line up table columns, and the final pipes with the width of the cell before each, in steps.
+    rows are the line starts of table rows, rules those of the line under the head.
 
     A forward pass can hand its state on in constant time: the outer rule covers one glyph, and its nested rule
     rewrites the glyph after it, which the outer rule meets next. The state picks the nested rule by class."""
@@ -734,39 +864,34 @@ def columns(C, lines, top):
     flat = lambda rows: [g for row in rows for g in row]
     move = lambda a, b: C.single(dict(zip(a, b)))
     to = lambda a, g: C.single(dict.fromkeys(a, g))
-    chars, sums, totals = [[C.g((n, w)) for w in range(m + 1)] for n, m in (("TW", top), ("sum", CELL_CAP + top), ("total", CELL_CAP + top))]
-    cells, pipe, zero = [C.g(("cell", s)) for s in range(steps + 1)], C.g("pipe"), C.g(("pipe", 0, 0))
+    cells, pipe, zero, used = [C.g(("cell", s)) for s in range(steps + 1)], C.g("pipe"), C.g(("pipe", 0, 0)), C.g("used")
     own, so_far, most, final = map(table, ("own", "so far", "most", "pipe"))        # [width][column]
     heads, rests, lower, ends, stops = ([C.g((n, i)) for i in cols] for n in ("head", "rest", "lower", "end", "stop"))
 
-    # sum each cell onto the pipe that ends it, and number the pipes
-    rows, rules = C.gs(a for a in lines if a[1] in ("TH", "TR", "TS")), C.gs(a for a in lines if a[1] == "TS")
-    see = chars + sums + totals + flat(own) + rows + [pipe, zero]
-    # In this order a pipe is as far from its totals as a character from its sums, so one offset adds q to both.
-    C.last += chars + sums + [pipe] + cells[:top] + totals + cells[top:]
-    add = [move([*chars, pipe], [*sums[q:q + top + 1], totals[q]]) for q in range(CELL_CAP)]
-    add.append(C.single({**dict.fromkeys(chars, sums[-1]), pipe: totals[-1]}))
-    # class 1: next up, 2: a pipe whose turn has been, 3 and up: the sum so far
-    carry = C.lookup(5, [C.context([chars + [pipe], totals, *([g] for g in sums[:CELL_CAP]), sums[CELL_CAP:]],
-                                   {1: [([1], [(1, add[0])])], 2: [([1], [(1, add[0])])], **{q + 3: [([1], [(1, add[q])])] for q in range(CELL_CAP + 1)}})], only=see)
-    close = C.single({g: cells[-(-min(q, CELL_CAP) // CELL_STEP)] for q, g in enumerate(totals)})
-    number = C.lookup(6, [C.after(cells, [([zero], move(cells, [r[0] for r in own]))] + [
-        ([r[i] for r in own], move(cells, [r[min(i + 1, COLS - 2)] for r in own])) for i in range(COLS - 1)])], only=cells + flat(own) + [zero])
-    # after the last pipe of a table come marks that end its columns
-    last = totals + [pipe] + rules
+    # The words left now are those of tables, one for each cell. Put its width on the pipe that ends it.
+    sizes = [WORD[max(0, (s - 1) * CELL_STEP + 1):s * CELL_STEP + 1] for s in range(steps)] + [WORD[(steps - 1) * CELL_STEP + 1:]]
+    spent = to(WORD, used)
+    size = [to([pipe], g) for g in cells]
+    doc.append(C.lookup(6, [C.rule([], [WORD, WORD, [pipe]], [], [(0, spent), (1, spent), (2, size[-1])]),      # two words, because the first is as wide as counts
+                            C.chain([], [*sizes, [pipe]], [], {s + 1: [([], [steps + 2], [], [(0, spent), (1, lk)]), ([], [], [], [(0, spent)])] for s, lk in enumerate(size)})],
+                        flag=IGNORE_BASE | 31 << 8, name="cells"))
+    # Number the pipes. After the last one of a table come marks that end its columns.
+    cells[0:0] = [pipe]
+    totals = own[:1] + own
+    number = C.lookup(6, [C.after(cells, [([zero], move(cells, [r[0] for r in totals]))] + [
+        ([r[i] for r in own], move(cells, [r[min(i + 1, COLS - 2)] for r in totals])) for i in range(COLS - 1)], to(cells, zero))], only=cells + flat(own) + [zero] + rows + rules)
+    last = cells + rules
     spread = C.multiple({"gone": ends}, flag=0)
     put = C.lookup(5, [C.context([last, ["gone"]], {1: [([2], [(1, spread)])]})], flag=0)
-    finish = C.lookup(6, [C.rule([], [last], [[pipe] + rows], []), C.rule([], [last], [], [(0, put)])], only=last + C.gs(lines))
-    doc.append(C.lookup(5, [C.context([sums, [pipe], totals, rules], {
-        1: [([], [(0, carry)])], 2: [([], [(0, finish), (0, carry), (0, C.single({pipe: zero}))])],
-        3: [([], [(0, finish), (0, carry), (0, close), (0, number)])], 4: [([], [(0, finish)])]})], only=see, name="cells"))
+    finish = C.lookup(6, [C.rule([], [last], [cells + rows + rules], []), C.rule([], [last], [], [(0, put)])], only=last + rows)
+    doc.append(C.lookup(5, [C.context([cells, rules], {1: [([], [(0, finish), (0, number)])], 2: [([], [(0, finish)])]})], only=last + rows, name="cells"))
 
     # The widest cell so far goes down each column to its end mark. There the first pipe reads it, and hands it down again.
     # A lookup sees one column, by attachment class: in the first set of classes the pipes, in the second only a head and an end.
     for i in cols:
         C.classes.update(dict.fromkeys([r[i - 1] for t in (own, so_far, final) for r in t] + [t[i - 1] for t in (rests, lower, ends, stops)], 3 + i))
         C.classes.update(dict.fromkeys([r[i - 1] for r in most] + [heads[i - 1]], 2 + COLS + i))
-    column = lambda first, classes, sets: [C.lookup(5, [C.context(classes, sets)], flag=IGNORE_BASE | (first + i) << 8) for i in cols]
+    column = lambda first, classes, sets: [C.lookup(5, [C.context(classes, sets)], flag=IGNORE_BASE | IGNORE_LIGATURES | (first + i) << 8) for i in cols]
     low, rest = move(flat(own), lower * (steps + 1)), move(flat(so_far), rests * (steps + 1))
     down = column(3, [flat(own), ends, *so_far], {s + 3: [
         ([1], [(1, move(flat(own[s:]), flat(so_far[s:]))), (1, low), (1, move(lower, so_far[s]))]), ([2], [(1, move(ends, most[s]))])] for s in range(steps + 1)})
@@ -780,19 +905,37 @@ def columns(C, lines, top):
     copy = column(3, [rests, *final], {s + 2: [([1], [(1, place[s])])] for s in range(steps + 1)})
     doc.append(C.lookup(5, [C.context([[g] for g in heads] + [[r[i] for r in final] for i in range(COLS - 1)], {
         **{i: [([], [(0, read[i - 1]), (0, copy[i - 1])])] for i in cols}, **{COLS - 1 + i: [([], [(0, copy[i - 1])])] for i in cols}})], flag=0, name="column"))
-    return doc, {zero: None, **{g: s for s, r in enumerate(final) for g in r}}
+    return doc, {zero: None, **{g: s for s, r in enumerate(final) for g in r}}, ends + stops
 
 
-def glyph_order(names, last):
+def glyph_order(names, last, first):
     """Glyphs that are used together get neighbouring ids: one face after the other, each with its characters in the same
     order. Coverages and classes become a few ranges, and a face compresses to a copy of the one before."""
     group = {}
     def key(n):
-        kind = 0 if n == ".notdef" else 4 if n[0].isdigit() else "ld".find(n[0]) + 2 if n[1] == "." else 1
-        m = re.match(r"([ld]\.\w+)\.(?:\w{4,5}(\.0)?$)?", n)
-        return kind, 0 if kind == 4 else group.setdefault(m.groups() if m else kind, len(group))
+        # Symbols by what they are, because a lookup stops at some of them, whatever state they hold. HarfBuzz skips a glyph fast if
+        # its id is unlike those the lookup covers. In this order of the blocks, far fewer look alike than in the obvious one.
+        if n[0].isdigit():
+            s = json.loads(n[n.index(":") + 1:])
+            if isinstance(s, str) or s[0] == "both" or s[0] == "T" and isinstance(s[1], str):
+                return 4, 0
+            if len(s) < 3 or s[0] in ("ln", "pipe", "own", "so far", "most"):
+                return 4, 1
+            out = s[2]
+            while out[0] == "both":
+                out = out[1]
+            return (4, 5) if s[0] == "face" else (4, 3, s[0]) if out[0] == "K" else (4, 4) if out[0] in ("ln", "nl", "soft") else (4, 2)
+        kind = 0 if n == ".notdef" else "ld".find(n[0]) + 2 if n[1] == "." else 1
+        m = re.match(r"([ld]\.\w+)\.(?:(\w{4,5})(\.0)?$)?", n)
+        letter = m and m[2] and chr(int(m[2], 16)) in LETTERS
+        return kind, group.setdefault((m[1], m[3]) if m else kind, len(group)), not letter
     late = set(last)
-    return sorted((n for n in names if n not in late), key=key) + last
+    names = sorted((n for n in names if n not in late), key=key) + last
+    if first:       # Lookups skip a glyph fast if they stop at none in the same block of 64, so plain letters have one without signs.
+        few = [n for n in names if n[:4] == "feed"][:63 - len(first)]
+        block = [names[0], *few, *first]
+        names = block + [n for n in names if n not in set(block)]
+    return names
 
 
 class Smallest:
@@ -863,6 +1006,9 @@ def gpos(C, gid, line_glyph, up, width, pipes, down):
     def attach(marks, bases, flag):
         st = ot.MarkMarkPos()
         st.Format, st.ClassCount = 1, len(next(iter(bases.values())))
+        if not flag:            # with the layers of color glyphs, which are never attached, it is one range of ids
+            layers = [g for g in gid if g[:2] == "d." and g not in pen]
+            marks, bases = ({**dict.fromkeys(layers, none), **have} for none, have in (((0, origin), marks), ([origin], bases)))
         st.Mark1Coverage, st.Mark2Coverage = buildCoverage(marks, gid), buildCoverage(bases, gid)
         st.Mark1Array, st.Mark2Array = buildMarkArray(marks, gid), ot.Mark2Array()
         st.Mark2Array.Mark2Record = [buildMark2Record(bases[g]) for g in sorted(bases, key=gid.get)]
@@ -880,21 +1026,15 @@ def gdef(F, C, gid):
     G = t.table = ot.GDEF()
     G.Version = 0x00010002
     G.GlyphClassDef, G.MarkAttachClassDef = ot.GlyphClassDef(), ot.MarkAttachClassDef()
-    G.GlyphClassDef.classDefs = {**{g: 1 for g in F.bases if g != ".notdef"}, **{g: 3 for g in F.marks}}
+    G.GlyphClassDef.classDefs = {**{g: 1 for g in F.bases if g != ".notdef"}, **{g: 2 if g in C.lines else 3 for g in F.marks}}
     symbols = set(C.glyphs.values())
-    words = {g for key, g in C.glyphs.items() if key[0] in ("W", "S", "T", "SP", "NLW")}
-    G.MarkAttachClassDef.classDefs = {g: 31 if g in words else 3 if g in ("gone", "joiner", C.g("used")) else C.classes.get(g, 1) if g in symbols else 2 for g in F.marks}
-    # As an array, one number for each glyph: the classes of table pipes alternate, and an array of them compresses better than ranges.
-    classes = G.MarkAttachClassDef
-    order = sorted(classes.classDefs, key=gid.get)
-    def as_array(font):
-        classes.Format, every = 1, sorted(gid, key=gid.get)
-        return {"StartGlyph": order[0], "ClassValueArray": [classes.classDefs.get(g, 0) for g in every[gid[order[0]]:gid[order[-1]] + 1]]}
-    classes.preWrite = as_array
+    words = {g for key, g in C.glyphs.items() if key == "pipe" or key[0] in ("W", "S", "T", "SP", "NLW", "cell")}
+    G.MarkAttachClassDef.classDefs = {g: 31 if g in words else 3 if g in ("gone", "joiner", "end", "hold", C.g("used")) else C.classes.get(g, 1) if g in symbols else 2 for g in F.marks}
+    as_array(G.MarkAttachClassDef, gid.get)
     G.MarkGlyphSetsDef = buildMarkGlyphSetsDef(C.sets, gid)
     return t
 
 
 if __name__ == "__main__":
     with ProcessPoolExecutor() as pool:
-        list(pool.map(build, (True, False), (f"{ROOT}/public/GeistMarkdown", f"{ROOT}/app/markdown")))
+        list(pool.map(build, (True, False), (f"{ROOT}/public/GeistMarkdown", f"{ROOT}/package/geist-markdown")))

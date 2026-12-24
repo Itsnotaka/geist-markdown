@@ -1,0 +1,5 @@
+/* The page around the document. app/bench/prose.css has the look of marked's HTML.
+   One look for every contender: a 640 px column, system fonts, and nothing visible that is not the document. */
+* { box-sizing: border-box; }
+body { margin: 0; background: #fff; color: #171717; }
+main { width: 640px; margin: 24px auto; }

@@ -29,7 +29,7 @@ look right before they close.
 MEASURE = 19
 
 os.makedirs(f"{FILM}/public/assets/fonts", exist_ok=True)
-for source, name in (("font/sources/Geist.ttf", "Geist"), ("font/sources/GeistMono.ttf", "GeistMono"), ("app/markdown.woff2", "GeistMarkdown")):
+for source, name in (("font/sources/Geist.ttf", "Geist"), ("font/sources/GeistMono.ttf", "GeistMono"), ("package/geist-markdown.woff2", "GeistMarkdown")):
     f = TTFont(f"{REPO}/{source}")
     f.flavor = "woff2"
     f.save(f"{FILM}/public/assets/fonts/{name}.woff2")
@@ -44,7 +44,7 @@ SCALES = list(dict.fromkeys(f[1] for f in FACES.values()))
 
 
 def flat(text):
-    """As app/flat.js, without the padding"""
+    """As package/flat.js, without the padding"""
     text = "".join(chr(stand_in(c)) if c in DRAWN else c for c in text)
     return "\u240a" + text.replace("\n", "\u240a").replace(" ", "\u00a0")
 

@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>body { margin: 0 } .markdown-box, geist-markdown { width: 640px }</style>
+<body>
+<script type="module">
+import { StrictMode, createElement } from 'react'
+import { createRoot, hydrateRoot } from 'react-dom/client'
+import { flushSync } from 'react-dom'
+import { renderToString } from 'react-dom/server.browser'
+import * as gm from 'geist-markdown'
+import { Markdown } from 'geist-markdown/react'
+import * as server from '../react-server.js'
+import 'geist-markdown/element'
+import 'geist-markdown/style.css'
+import { corpus } from '../../app/bench/corpus.js'
+
+const frames = async n => { while (n--) await new Promise(requestAnimationFrame) }
+// The top of a piece as it is painted. A rect read by a script can be of a layout that is never on the screen.
+const painted = node => new Promise(done => new IntersectionObserver(([entry], observer) => {
+  observer.disconnect()
+  done(entry.boundingClientRect.top)
+}).observe(node))
+const place = (content = '') => {
+  document.body.innerHTML = `<div class="markdown-box"><div class="markdown">${content}</div></div>`
+  return document.querySelector('.markdown')
+}
+const one = (md, width = 640) => {       // the document in one text node, and its height
+  const el = place()
+  el.parentNode.style.width = width + 'px'
+  el.textContent = gm.flat(md, gm.isWebKit())
+  return el.getBoundingClientRect().height
+}
+await document.fonts.load('16px "Geist Markdown Document"')
+Object.assign(window, { ...gm, corpus, frames, painted, place, one, server, Markdown, StrictMode, createElement, createRoot, hydrateRoot, flushSync, renderToString, ready: true })
+</script>

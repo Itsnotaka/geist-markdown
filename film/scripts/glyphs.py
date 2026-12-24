@@ -28,7 +28,7 @@ const text = "still plain"
 ```"""
 MEASURE = 27
 
-for source, name in (("font/sources/Geist.ttf", "Geist"), ("font/sources/GeistMono.ttf", "GeistMono"), ("app/markdown.woff2", "GeistMarkdown")):
+for source, name in (("font/sources/Geist.ttf", "Geist"), ("font/sources/GeistMono.ttf", "GeistMono"), ("package/geist-markdown.woff2", "GeistMarkdown")):
     f = TTFont(f"{REPO}/{source}")
     f.flavor = "woff2"
     f.save(f"{FILM}/public/assets/fonts/{name}.woff2")

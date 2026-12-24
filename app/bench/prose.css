@@ -1,0 +1,20 @@
+/* How marked's HTML looks here. Complete in itself, so that a page's own rules, such as balanced headings, cost it nothing. */
+.prose { font: 16px/28px system-ui, sans-serif; letter-spacing: normal; text-align: left; overflow-wrap: break-word; }
+.prose * { box-sizing: border-box; text-wrap-style: auto; }
+.prose > :first-child, .prose > :first-child > :first-child { margin-top: 0; }
+.prose :is(h1, h2, h3) { margin: 40px 0 16px; font-weight: 600; letter-spacing: -.02em; }
+.prose h1 { font-size: 32px; line-height: 40px; }
+.prose h2 { font-size: 24px; line-height: 32px; }
+.prose :is(p, ul, ol, table, pre, blockquote) { margin: 0 0 20px; }
+.prose :is(ul, ol) { padding-left: 24px; }
+.prose li ul { margin: 0; }
+.prose a { color: inherit; }
+.prose code { font: 14px/20px ui-monospace, Menlo, monospace; }
+.prose pre { width: auto; padding: 16px; font: 14px/20px ui-monospace, Menlo, monospace; white-space: pre; background: none; overflow-x: auto; border: 1px solid #eaeaea; border-radius: 6px; }
+.prose pre code.hljs { padding: 0; background: none; }
+.prose :not(pre) > code { padding: 2px 4px; border-radius: 4px; background: #f2f2f2; }
+.prose table { border-collapse: collapse; }
+.prose :is(td, th) { padding: 8px 24px 8px 0; border-bottom: 1px solid #eaeaea; text-align: left; }
+.prose blockquote { padding-left: 16px; border-left: 2px solid #eaeaea; color: #4d4d4d; }
+.prose blockquote p { margin: 0; }
+.prose.lazy > * { content-visibility: auto; contain-intrinsic-height: auto 120px; }

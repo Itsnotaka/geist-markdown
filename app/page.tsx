@@ -1,8 +1,16 @@
 import { demo } from './sample'
-import { flat } from './flat.js'
+import { html } from 'geist-markdown'
+import { Benchmark } from './benchmark'
+import { about, recorded } from './recorded'
 import { Start } from './start'
 
 const repo = 'https://github.com/Itsnotaka/geist-markdown'
+
+const install = `pnpm add "github:Itsnotaka/geist-markdown#path:/package"`
+const react = `import { Markdown } from 'geist-markdown/react'
+import 'geist-markdown/style.css'
+
+<Markdown text={reply} streaming={!done} />`
 
 const css = `@font-face {
   font-family: "Geist Markdown";
@@ -92,14 +100,13 @@ export default function Page() {
               </div>
               <div className="scroll" tabIndex={0} role="region" aria-label="Rendered markdown">
                 <div className="markdown-box">
-                  <div className="markdown" id="out" suppressHydrationWarning>{flat(demo, false)}</div>
+                  <div className="markdown" id="out" suppressHydrationWarning dangerouslySetInnerHTML={{ __html: html(demo, { lazy: false }) }} />
                   <svg id="overlay" aria-hidden><path /><path /></svg>
                 </div>
               </div>
             </div>
           </div>
           <div id="panel" />
-          <script dangerouslySetInnerHTML={{ __html: `if (CSS.supports('-webkit-nbsp-mode: space')) document.getElementById('out').textContent = (${flat})(document.getElementById('source').value, true)` }} />
           <Start />
         </section>
 
@@ -107,8 +114,8 @@ export default function Page() {
           <h2>Two passes decide what is bold</h2>
           <div>
             <p>
-              Each character carries an invisible glyph that holds a state. A substitution rule can read the state of the
-              glyph beside it, so facts travel along the text. The parser is twelve passes like these.
+              Invisible glyphs between the words and signs hold a state. A substitution rule can read the state of the glyph
+              beside it, so facts travel along the text. The parser is nine passes like these.
             </p>
             <div className="rows">
               {passes.map(({ title, detail, bold }) => (
@@ -134,28 +141,46 @@ export default function Page() {
         </section>
 
         <section id="use" className="split">
-          <h2>Add it with CSS and one line of JavaScript</h2>
+          <h2>Use it in React, Next.js, Vite, or plain HTML</h2>
           <div>
+            <pre tabIndex={0}>{install}</pre>
+            <pre tabIndex={0}>{react}</pre>
+            <p>
+              In a server component this is plain HTML, with no JavaScript for the client. Vite, Vue, and Svelte can call{' '}
+              <code>render(element, markdown)</code> or use the <code>&lt;geist-markdown&gt;</code> element. See{' '}
+              <a href={`${repo}/tree/main/package`}>the package</a>. On iOS and Android, <a href="https://github.com/EvanBacon/geist-mono-highlight-expo">Evan Bacon’s
+              Expo module</a> draws the font.
+            </p>
+            <h3>Without the package</h3>
             <pre tabIndex={0}>{css}</pre>
             <pre tabIndex={0}>{js}</pre>
             <p>
               Browsers shape each line separately, so newlines become a visible character that keeps the document in one run.
-              Emoji, short texts and Safari need more substitutions. Copy <a href={`${repo}/blob/main/app/flat.js`}>flat.js</a> to
-              cover them. While text is still arriving, end it with ▍ and the font closes any open bold, code or link.
+              Emoji, short texts, and Safari need more substitutions. Copy <a href={`${repo}/blob/main/package/flat.js`}>flat.js</a> to
+              cover them. While text is still arriving, end it with ▍ and the font closes any open bold, code, or link.
             </p>
           </div>
         </section>
 
         <section id="speed" className="split">
-          <h2>Edits at any length</h2>
+          <h2>Against HTML and a highlighter</h2>
           <div>
             <p>
-              A whole new document is slower than marked, a JavaScript parser. An edit is not: with{' '}
-              <a href={`${repo}/blob/main/app/render.js`}>render.js</a>, only the part of the document that changed is
-              shaped again. Compare both in this browser: milliseconds from new text to finished layout, median of 10 runs.
+              The usual way is a parser that writes HTML and a highlighter that colors the code. The font is faster once a long
+              document changes or grows. It is slower on a first visit if the HTML was made ahead of time, because the browser
+              has to load 144 KB of font. In short documents most differences are too small to notice.
             </p>
-            <button id="bench" className="pill">Run benchmark</button>
-            <div id="results" role="status" />
+          </div>
+          <Benchmark recorded={recorded} />
+          <div className="about">
+            <p>
+              Recorded {about.date} on {about.machine}. {about.browsers}. {about.versions}. Medians; every sample has new
+              text. First screen lets the browser skip what is out of view, for every contender.
+            </p>
+            <p>
+              <a href="/benchmark.json">All results</a> and <a href={`${repo}/tree/main/bench`}>how they are measured</a>. The
+              method follows <a href="https://github.com/pierrecomputer/pierre/tree/main/packages/highlights/benchmark">Pierre’s</a>.
+            </p>
           </div>
         </section>
 

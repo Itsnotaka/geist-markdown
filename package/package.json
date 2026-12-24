@@ -1,0 +1,22 @@
+{
+  "name": "geist-markdown",
+  "version": "0.1.0",
+  "description": "A font that parses and lays out markdown, with the few lines of JavaScript that browsers need to use it.",
+  "license": "(MIT AND OFL-1.1)",
+  "repository": { "type": "git", "url": "git+https://github.com/Itsnotaka/geist-markdown.git", "directory": "package" },
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "files": ["*.js", "*.d.ts", "*.css", "*.woff2", "OFL.txt", "LICENSE"],
+  "sideEffects": ["./style.css", "./element.js"],
+  "exports": {
+    ".": { "types": "./index.d.ts", "default": "./index.js" },
+    "./react": { "types": "./react.d.ts", "react-server": "./react-server.js", "default": "./react.js" },
+    "./element": { "types": "./element.d.ts", "default": "./element.js" },
+    "./style.css": "./style.css",
+    "./geist-markdown.woff2": "./geist-markdown.woff2",
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": { "react": ">=18" },
+  "peerDependenciesMeta": { "react": { "optional": true } }
+}
